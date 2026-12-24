@@ -29,6 +29,9 @@ final class AppModel {
     /// Every access point in `live` since launch, in the order first used. Outlasts the
     /// readings, so that a chart colour stays with its access point.
     private(set) var liveBSSIDs: [String] = []
+    /// Only made when asked for, because scanning briefly interrupts Wi-Fi.
+    private(set) var accessPointScan: AccessPointScan?
+    private(set) var isScanning = false
     private(set) var measuring: Measuring?
     private(set) var recording: Recording?
     var walkRoom: UUID?
@@ -133,7 +136,7 @@ final class AppModel {
 
     // MARK: Measuring
 
-    var isBusy: Bool { measuring != nil || recording != nil }
+    var isBusy: Bool { measuring != nil || recording != nil || isScanning }
 
     func measure(_ room: Room, speedTest: Bool) {
         guard !isBusy, !isDemo else { return }
@@ -153,7 +156,7 @@ final class AppModel {
     func cancelMeasuring() { measureTask?.cancel() }
 
     private struct NotConnected: LocalizedError {
-        var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then measure again." }
+        var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then try again." }
     }
 
     private func runMeasurement(_ room: Room, speedTest: Bool) async throws -> RoomMeasurement {
@@ -206,6 +209,29 @@ final class AppModel {
               let id = snapshot?.thisMacAccessPointID,
               let ap = snapshot?.accessPoints.first(where: { $0.id == id }) else { return }
         saved.learnedAccessPoints[bssid] = ap.name
+    }
+
+    // MARK: Access points
+
+    func scanAccessPoints() async {
+        guard !isBusy else { return }
+        if isDemo {
+            // The office, where the demo's live readings end.
+            guard let link = live.last?.sample, let room = saved.rooms.dropFirst(2).first, let heard = measurements(of: room).last?.heard else { return }
+            accessPointScan = AccessPointScan(date: Date(), heard: heard, link: link)
+            return
+        }
+        isScanning = true
+        defer { isScanning = false }
+        do {
+            let heard = try await WifiReader.scan()
+            guard let link = await WifiReader.sample() else { throw NotConnected() }
+            accessPointScan = AccessPointScan(date: Date(), heard: heard, link: link)
+        } catch let error as NotConnected {
+            errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = "macOS refused to scan for access points. Wait a minute, then try again."
+        }
     }
 
     // MARK: Recording

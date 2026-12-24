@@ -202,4 +202,35 @@ final class StoreTests: XCTestCase {
             RoomSignal(roomID: bedroom, typical: -61, weakest: -70, bssids: [hall, office]),
         ])
     }
+
+    func testScanListsOwnAccessPointsOnly() {
+        let snapshot = UniFiSnapshot(date: Date(), siteName: "Home", accessPoints: [
+            AccessPoint(id: "h", name: "Hall", model: nil, mac: "02:00:00:00:10:00", radios: [], bssids: [hall], wirelessUplink: false),
+            AccessPoint(id: "o", name: "Office", model: nil, mac: "02:00:00:00:20:00", radios: [], bssids: [office], wirelessUplink: false),
+            AccessPoint(id: "g", name: "Garage", model: nil, mac: "02:00:00:00:30:00", radios: [], bssids: [], wirelessUplink: false),
+        ], thisMacAccessPointID: nil, thisMacSignalAtAP: nil, hasExtendedStats: false)
+        let link = WifiSample(date: Date(), ssid: "Home", bssid: hall, rssi: -70, channel: 44, band: .ghz5)
+        var scan = AccessPointScan(date: Date(), heard: [
+            HeardNetwork(ssid: "Home", bssid: office, rssi: -52, channel: 157, band: .ghz5),
+            HeardNetwork(ssid: "Guest", bssid: "06:00:00:00:20:03", rssi: -50, channel: 157, band: .ghz5),
+            HeardNetwork(ssid: "Next door", bssid: "0a:11:22:33:44:55", rssi: -40, channel: 44, band: .ghz5),
+            HeardNetwork(ssid: nil, bssid: nil, rssi: -30, channel: 44, band: .ghz5),
+        ], link: link)
+        let directory = APDirectory(snapshot: snapshot)
+        let radios = scan.radios(directory: directory)
+        XCTAssertEqual(radios.map(\.name), ["Office", "Hall"]) // The scan missed Hall, which is in use.
+        XCTAssertEqual(radios.map(\.rssi), [-50, -70])
+        XCTAssertEqual(radios.map(\.isInUse), [false, true])
+        XCTAssertEqual(scan.notHeard(snapshot: snapshot, directory: directory).map(\.name), ["Garage"])
+
+        // An access point that can't be named could be the garage.
+        scan.heard.append(HeardNetwork(ssid: "Home", bssid: "02:aa:bb:cc:dd:01", rssi: -80, channel: 36, band: .ghz5))
+        XCTAssertEqual(scan.notHeard(snapshot: snapshot, directory: directory).map(\.name), [])
+
+        // Without Location permission every name is hidden, which must not look like a match.
+        scan.link.ssid = nil
+        scan.link.bssid = nil
+        scan.heard = [HeardNetwork(ssid: nil, bssid: nil, rssi: -50, channel: 44, band: .ghz5)]
+        XCTAssertEqual(scan.radios(directory: directory).count, 0)
+    }
 }

@@ -46,6 +46,8 @@ macOS may ask again after you rebuild, because the app is signed for your Mac on
 
 The speed test is Apple's `networkQuality`. It can use several hundred megabytes per room on a fast connection.
 
+To compare your access points from one spot, press Scan on the **Live** page. It lists how strongly your Mac hears each one. Scanning can briefly interrupt calls, so the page only does it when you ask.
+
 ## Connect UniFi
 
 Create an API key on your console under **Settings > Control Plane > Integrations** (menu names vary by version). Enter it with the console's local address on the UniFi page.
