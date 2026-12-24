@@ -6,53 +6,6 @@ import WifiCore
 /// The alias names the property wrapper of the same name, which behaves the same.
 typealias ViewState = SwiftUI.State
 
-extension Color {
-    fileprivate init(light: UInt32, dark: UInt32) {
-        self.init(nsColor: NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
-        })
-    }
-
-    /// Fixed order, chosen to stay distinguishable with colour blindness.
-    static let series: [Color] = [
-        Color(light: 0x257DE0, dark: 0x338CED), Color(light: 0xF47230, dark: 0xE76624), Color(light: 0x00B894, dark: 0x00A888),
-        Color(light: 0xF2A600, dark: 0xD28E05), Color(light: 0xEE7FAC, dark: 0xE24D8B), Color(light: 0x008A17, dark: 0x0AAC23),
-    ]
-    static let statusGood = Color(light: 0x0AAC23, dark: 0x0AAC23)
-    static let statusWarning = Color(light: 0xFBB315, dark: 0xFBB315)
-    static let statusCritical = Color(light: 0xDC3C3D, dark: 0xDC3C3D)
-}
-
-extension Grade {
-    var color: Color {
-        switch self { case .good: .statusGood; case .fair: .statusWarning; case .poor: .statusCritical }
-    }
-    /// Dark enough on light backgrounds, and light enough on dark ones, to read as text.
-    var textColor: Color {
-        switch self {
-        case .good: Color(light: 0x0A7D1C, dark: 0x3CCB53)
-        case .fair: Color(light: 0x8F6000, dark: 0xFBB315)
-        case .poor: Color(light: 0xC42B2C, dark: 0xFF6B6B)
-        }
-    }
-    var symbol: String {
-        switch self { case .good: "checkmark.circle.fill"; case .fair: "exclamationmark.circle.fill"; case .poor: "xmark.octagon.fill" }
-    }
-}
-
-extension Finding.Severity {
-    var color: Color {
-        switch self { case .info: .secondary; case .warning: .statusWarning; case .critical: .statusCritical }
-    }
-    var symbol: String {
-        switch self { case .info: "info.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .critical: "xmark.octagon.fill" }
-    }
-    var label: String {
-        switch self { case .info: "Good to know"; case .warning: "Worth fixing"; case .critical: "Fix first" }
-    }
-}
-
 func format(_ value: Double?, _ unit: String) -> String {
     guard let value else { return "–" }
     let digits = value < 10 && value != value.rounded() ? 1 : 0
@@ -72,21 +25,99 @@ extension String {
     var withMinusSigns: String { replacingOccurrences(of: "(^|\\s)-(?=[0-9])", with: "$1\u{2212}", options: .regularExpression) }
 }
 
-struct Stat: View {
+/// The scrolling body of a page.
+struct PageBody<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(24)
+                .frame(maxWidth: 1180, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .background(.paper)
+    }
+}
+
+struct Rule: View {
+    var color = Color.rule
+    var body: some View { Rectangle().fill(color).frame(height: 1).accessibilityHidden(true) }
+}
+
+/// One surface with a hairline edge. Its parts are divided by rules, never by more panels.
+struct Panel<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        VStack(alignment: .leading, spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.panel).clipShape(shape)
+            .overlay { shape.strokeBorder(.rule).allowsHitTesting(false) }
+    }
+}
+
+/// The titled first row of a panel.
+struct PanelHeader<Trailing: View>: View {
+    var title: String
+    var help: String?
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Group {
+                    if let help { InfoTitle(title, help: help) } else { Text(title) }
+                }
+                .font(.heading).tracking(-0.2).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 48)
+            Rule()
+        }
+    }
+}
+
+extension PanelHeader where Trailing == EmptyView {
+    init(title: String, help: String? = nil) { self.init(title: title, help: help) { EmptyView() } }
+}
+
+struct Stat: View, Identifiable {
     var title: String
     var value: String
     var help: String
     /// Colours the value.
     var grade: Grade?
+    var id: String { title }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            InfoTitle(title, help: help).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                .foregroundStyle(grade?.textColor ?? .primary)
+        VStack(alignment: .leading, spacing: 6) {
+            InfoTitle(title, help: help).font(.label).foregroundStyle(.muted)
+            Text(value).font(.measured).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(grade?.color ?? .ink)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Stats cut from one surface, with hairline seams. Pass as many as fill every row.
+struct StatGrid: View {
+    var columns: Int
+    var stats: [Stat]
+
+    var body: some View {
+        Grid(horizontalSpacing: 1, verticalSpacing: 1) {
+            ForEach(Array(stride(from: 0, to: stats.count, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(stats[start..<min(start + columns, stats.count)]) { stat in
+                        stat.padding(.horizontal, 16).padding(.vertical, 12).frame(maxHeight: .infinity).background(.panel)
+                    }
+                }
+            }
+        }
+        .background(.rule)
     }
 }
 
@@ -114,7 +145,7 @@ struct InfoButton: View {
     var body: some View {
         Button { isOpen.toggle() } label: {
             // Quiet, because there's one next to every measure, but as easy to hit as a larger icon.
-            Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary).opacity(isHovered || isOpen ? 1 : 0.7)
+            Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(isHovered || isOpen ? .ink : .muted)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -122,32 +153,54 @@ struct InfoButton: View {
         .padding(-6) // The larger click area shouldn't push the layout apart.
         .accessibilityLabel("Explain")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            Text(help.withMinusSigns).font(.body).foregroundStyle(.primary)
+            Text(help.withMinusSigns).font(.copy).lineSpacing(4).foregroundStyle(.ink)
                 .frame(width: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(16)
         }
     }
 }
 
-struct Card<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    /// Grows to the height on offer, so that cards side by side match.
-    var fillsHeight = false
-    @ViewBuilder var content: Content
+/// What belongs here when there's nothing to show yet.
+struct EmptyNote: View {
+    var title: String
+    var detail: String?
+
+    init(_ title: String, _ detail: String? = nil) { self.title = title; self.detail = detail }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
-            .background(colorScheme == .dark ? Color.white.opacity(0.05) : .white, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).pageTitle()
+            if let detail { Text(detail).foregroundStyle(.ink2).lineSpacing(4) }
+        }
+        .frame(maxWidth: 520, alignment: .leading)
+        .padding(.vertical, 40)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct Notice: View {
     var text: String
     var symbol = "info.circle"
+    var tint = Color.muted
 
     var body: some View {
-        Label(text, systemImage: symbol).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Label { Text(text).lineSpacing(3).foregroundStyle(.ink2) } icon: { Image(systemName: symbol).foregroundStyle(tint) }
+            .fixedSize(horizontal: false, vertical: true)
     }
+}
+
+/// A panel's column of notices and text, with the panel's inset.
+struct PanelRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { content }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Small print about when something was measured.
+struct Stamp: View {
+    var text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.measured).foregroundStyle(.instrument) }
 }

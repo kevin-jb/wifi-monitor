@@ -30,7 +30,7 @@ enum MeasureHelp {
     static let weakestSignal = "The lowest signal in this recording. Below -72 dBm is poor. The chart shows when it happened."
     static let roomByRoom = "One entry per visit, in the order you walked. It shows whether your Mac switched access points and how long after you entered. After 30 seconds the app scans and checks whether another access point was at least 10 dB stronger than the one in use."
     static let slowestDelay = "The slowest 5% of replies from your router took longer than this. If it's far above the typical delay, the connection stalls now and then, which you notice in calls."
-    static let signalChart = "Signal strength over time. Higher is stronger. The background shows what is good (green), fair (yellow) and poor (red). Each line colour is a different access point."
+    static let signalChart = "Signal strength over time. Higher is stronger. The dashed lines part good, fair and poor, and poor is tinted red. Each kind of line is a different access point."
 
     // UniFi
     static let radioChannel = "The slice of the band this radio uses. Access points on overlapping channels have to take turns. On 2.4 GHz, use only 1, 6 or 11."

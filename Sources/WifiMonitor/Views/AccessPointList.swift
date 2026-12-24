@@ -9,9 +9,9 @@ struct AccessPointList: View {
     var body: some View {
         let radios = scan.radios(directory: model.directory)
         if radios.isEmpty {
-            Text("None of your access points were heard. Try again in a minute.").foregroundStyle(.secondary)
+            Text("None of your access points were heard. Try again in a minute.").foregroundStyle(.ink2)
         } else {
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
                 GridRow {
                     Text("Access point")
                     Text("Signal")
@@ -19,14 +19,15 @@ struct AccessPointList: View {
                     Text("Channel")
                     Text("")
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.label).foregroundStyle(.muted)
+                Rule()
                 ForEach(radios) { radio in
                     GridRow {
-                        Text(radio.name).fontWeight(radio.isInUse ? .semibold : .regular)
-                        Text(radio.rssi.dBm).foregroundStyle(Grade.signal(radio.rssi).textColor)
-                        Text(radio.band.rawValue)
-                        Text("\(radio.channel)")
-                        if radio.isInUse { Label("Your Mac was using this", systemImage: "laptopcomputer").foregroundStyle(.secondary) } else { Text("") }
+                        Text(radio.name).font(radio.isInUse ? .strong : .copy)
+                        Text(radio.rssi.dBm).font(.measured).foregroundStyle(Grade.signal(radio.rssi).color)
+                        Text(radio.band.rawValue).font(.measured)
+                        Text("\(radio.channel)").font(.measured)
+                        if radio.isInUse { Label("Your Mac was using this", systemImage: "laptopcomputer").foregroundStyle(.ink2) } else { Text("") }
                     }
                 }
                 ForEach(scan.notHeard(snapshot: model.snapshot, directory: model.directory)) { ap in
@@ -34,10 +35,9 @@ struct AccessPointList: View {
                         Text(ap.name)
                         Text(ap.online ? "Not heard here" : "Offline").gridCellColumns(4)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.muted)
                 }
             }
-            .monospacedDigit()
         }
     }
 }
@@ -49,15 +49,9 @@ struct RoamingNotice: View {
     var body: some View {
         switch roaming {
         case .stronger(let name, let difference):
-            Label { Text("\(name) was \(difference) dB stronger here, but your Mac hadn't switched to it.") } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.statusWarning)
-            }
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Notice(text: "\(name) was \(difference) dB stronger here, but your Mac hadn't switched to it.", symbol: "exclamationmark.triangle.fill", tint: .person)
         case .fine:
-            Label { Text("No other access point was clearly stronger here, so roaming looks fine.") } icon: {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.statusGood)
-            }
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Notice(text: "No other access point was clearly stronger here, so roaming looks fine.", symbol: "checkmark.circle.fill", tint: .good)
         }
     }
 }

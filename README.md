@@ -92,3 +92,5 @@ Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests cont
 `Sources/WifiCore` holds the analysis and has no Apple-only code, so `swift test` also runs on Linux. On a Mac the tests need the full Xcode, because the Command Line Tools don't include XCTest. `Sources/WifiMonitor` is the Mac app.
 
 In views, write `@ViewState` instead of `@State`. Since the macOS 27 SDK, `@State` needs a plugin that comes only with the full Xcode, so it breaks the build for anyone using just the Command Line Tools.
+
+Every colour and font is in `Sources/WifiMonitor/Views/Theme.swift`. Colour has a meaning: amber is you and what needs you, blue is the instrument, and green and red are status. Monospaced type is only for what was measured. The typefaces, [Host Grotesk](https://github.com/Element-Type/HostGrotesk) and [Atkinson Hyperlegible Mono](https://github.com/googlefonts/atkinson-hyperlegible-next-mono), are under the SIL Open Font License, with their licences in `Support/Fonts`. Only the app bundle carries them: with `swift run` you get the system's fonts.

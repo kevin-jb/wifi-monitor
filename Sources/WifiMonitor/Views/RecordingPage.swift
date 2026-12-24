@@ -12,30 +12,26 @@ struct RecordingPage: View {
     private var past: [Recording] { model.recordings.filter { $0.kind == kind } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    Text(kind == .walk
-                         ? "Press Start, then carry your open Mac from room to room. Click a room's name as you enter it and stay until the app says to move on, about 40 seconds."
-                         : "Leave this running while you work, or overnight with the lid open. It notes every drop, every stretch when the connection was slow or patchy, and whether Wi-Fi or your internet service caused it.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if active != nil {
-                        Button("Stop") { model.stopRecording(); selection = nil }.keyboardShortcut(.return)
-                    } else {
-                        Button("Start") { model.startRecording(kind) }.buttonStyle(.borderedProminent).disabled(model.isBusy || model.isDemo)
-                    }
-                }
-                if kind == .walk { roomPicker }
-                if let shown = active ?? past.first(where: { $0.id == selection }) ?? past.first {
-                    if active == nil { chooser(shown) }
-                    RecordingDetail(recording: shown)
+        PageBody {
+            HStack(alignment: .top, spacing: 40) {
+                Text(kind == .walk
+                     ? "Press Start, then carry your open Mac from room to room. Click a room's name as you enter it and stay until the app says to move on, about 40 seconds."
+                     : "Leave this running while you work, or overnight with the lid open. It notes every drop, every stretch when the connection was slow or patchy, and whether Wi-Fi or your internet service caused it.")
+                    .lineSpacing(4).foregroundStyle(.ink2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520, alignment: .leading)
+                Spacer(minLength: 0)
+                if active != nil {
+                    Button("Stop") { model.stopRecording(); selection = nil }.keyboardShortcut(.return)
                 } else {
-                    ContentUnavailableView(kind == .walk ? "No walks yet" : "Nothing recorded yet", systemImage: kind == .walk ? "figure.walk" : "waveform.path.ecg")
-                        .frame(minHeight: 260)
+                    Button("Start") { model.startRecording(kind) }.buttonStyle(.consolePrimary).disabled(model.isBusy || model.isDemo)
                 }
             }
-            .padding(20)
+            if kind == .walk { roomPicker }
+            if let shown = active ?? past.first(where: { $0.id == selection }) ?? past.first {
+                if active == nil { chooser(shown) }
+                RecordingDetail(recording: shown)
+            } else {
+                EmptyNote(kind == .walk ? "No walks yet" : "Nothing recorded yet")
+            }
         }
     }
 
@@ -43,37 +39,49 @@ struct RecordingPage: View {
         if model.saved.rooms.isEmpty {
             Notice(text: "Add your rooms on the Rooms page first, so that you can mark where you are.", symbol: "house")
         } else {
-            Card {
-                Text(active == nil ? "Where will you start?" : "Where are you now?").font(.headline)
-                // Wraps, so that no room is hidden off to the side while you walk.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], spacing: 8) {
-                    ForEach(model.saved.rooms) { room in
-                        Toggle(isOn: Binding(get: { model.walkRoom == room.id }, set: { model.walkRoom = $0 ? room.id : nil })) {
-                            Text(room.name).lineLimit(1).frame(maxWidth: .infinity)
+            Panel {
+                PanelHeader(title: active == nil ? "Where will you start?" : "Where are you now?")
+                PanelRow {
+                    // Wraps, so that no room is hidden off to the side while you walk.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                        ForEach(model.saved.rooms) { room in
+                            let isHere = model.walkRoom == room.id
+                            Button { model.walkRoom = isHere ? nil : room.id } label: { Text(room.name).frame(maxWidth: .infinity) }
+                                .buttonStyle(ConsoleButtonStyle(isCurrent: isHere))
+                                .accessibilityAddTraits(isHere ? .isSelected : [])
                         }
-                        .toggleStyle(.button).controlSize(.large)
                     }
+                    if let active { WalkStatus(recording: active) }
                 }
-                if let active { WalkStatus(recording: active) }
             }
             .disabled(model.isDemo)
         }
     }
 
     private func chooser(_ shown: Recording) -> some View {
-        HStack {
-            Picker("Recording", selection: Binding(get: { shown.id }, set: { selection = $0 })) {
-                ForEach(past) { Text(($0.start ?? .now).formatted(date: .abbreviated, time: .shortened)).tag($0.id) }
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Recording", selection: Binding(get: { shown.id }, set: { selection = $0 })) {
+                    ForEach(past) { Text(when($0)).tag($0.id) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: 8) { Text(when(shown)); Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.muted) }
             }
-            .fixedSize()
+            .menuStyle(.button).buttonStyle(.console).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Recording, \(when(shown))")
             Button("Delete…", role: .destructive) { deleting = true }
                 .confirmationDialog("Delete this recording?", isPresented: $deleting) {
                     Button("Delete", role: .destructive) { model.delete(shown) }
                 }
             Toggle("Test", isOn: Binding(get: { model.isTest(shown.id.uuidString) }, set: { model.setTest(shown.id.uuidString, $0) }))
-                .toggleStyle(.checkbox)
+                .padding(.leading, 8)
                 .help("A test is ignored for suggestions, until you clear the mark.")
         }
+    }
+
+    private func when(_ recording: Recording) -> String {
+        (recording.start ?? .now).formatted(date: .abbreviated, time: .shortened)
     }
 }
 
@@ -88,40 +96,55 @@ private struct RecordingDetail: View {
         let delays = recording.points.compactMap(\.gateway.ms)
         let weakest = recording.points.compactMap { $0.sample?.rssi }.min()
         let duration = Duration.seconds(recording.duration)
-        Card {
-            HStack {
-                Stat(title: "Length", value: duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)), help: MeasureHelp.length)
-                Stat(title: "Weakest signal", value: weakest.map { $0.dBm } ?? "–", help: MeasureHelp.weakestSignal, grade: weakest.map(Grade.signal))
-                Stat(title: "Typical router delay", value: format(Stats.median(delays), "ms"), help: MeasureHelp.routerDelay)
-                Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
-            }
-            InfoTitle("Signal", help: MeasureHelp.signalChart).font(.headline)
-            SignalChart(points: recording.points, events: events, visits: visits.map { .init(room: rooms[$0.roomID] ?? "", start: $0.start, end: $0.end) }, directory: model.directory).frame(height: 260)
+        Panel {
+            StatGrid(columns: 4, stats: [
+                Stat(title: "Length", value: duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)), help: MeasureHelp.length),
+                Stat(title: "Weakest signal", value: weakest.map { $0.dBm } ?? "–", help: MeasureHelp.weakestSignal, grade: weakest.map(Grade.signal)),
+                Stat(title: "Typical router delay", value: format(Stats.median(delays), "ms"), help: MeasureHelp.routerDelay),
+                Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay),
+            ])
+            Rule()
+            PanelHeader(title: "Signal", help: MeasureHelp.signalChart)
+            SignalChart(points: recording.points, events: events, visits: visits.map { .init(room: rooms[$0.roomID] ?? "", start: $0.start, end: $0.end) }, directory: model.directory).frame(height: 280).padding(16)
         }
         if !visits.isEmpty {
-            Card {
-                InfoTitle("Room by room", help: MeasureHelp.roomByRoom).font(.headline)
+            Panel {
+                PanelHeader(title: "Room by room", help: MeasureHelp.roomByRoom)
                 ForEach(visits) { visit in
-                    if visit.id != visits.first?.id { Divider() }
+                    if visit.id != visits.first?.id { Rule() }
                     // The last visit of a running walk may still get its scan.
-                    VisitRow(name: rooms[visit.roomID] ?? "", visit: visit, isOngoing: model.recording?.id == recording.id && visit.id == visits.last?.id)
+                    PanelRow { VisitRow(name: rooms[visit.roomID] ?? "", visit: visit, isOngoing: model.recording?.id == recording.id && visit.id == visits.last?.id) }
                 }
             }
         }
-        Card {
-            Text("What happened").font(.headline)
-            if events.isEmpty { Text(recording.kind == .walk ? "No drops or switches." : "No drops or switches, and no slow or patchy stretches.").foregroundStyle(.secondary) }
-            // The newest matter most, and a bad night can hold hundreds.
-            ForEach(events.suffix(100).reversed()) { event in
-                HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: symbol(event)).foregroundStyle(isTrouble(event) ? Color.statusCritical : .secondary).frame(width: 20)
-                    Text(event.start, format: .dateTime.hour().minute().second()).monospacedDigit().foregroundStyle(.secondary)
-                    Text(describe(event)).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if let room = model.saved.rooms.first(where: { $0.id == event.roomID }) { Text(room.name).foregroundStyle(.secondary) }
+        Panel {
+            PanelHeader(title: "What happened")
+            PanelRow {
+                if events.isEmpty { Text(recording.kind == .walk ? "No drops or switches." : "No drops or switches, and no slow or patchy stretches.").foregroundStyle(.ink2) }
+                // The newest matter most, and a bad night can hold hundreds.
+                let shown = Array(events.suffix(100).reversed())
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown) { event in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Stamp(event.start.formatted(.dateTime.hour().minute().second()))
+                            Image(systemName: symbol(event)).foregroundStyle(isTrouble(event) ? .bad : .muted).font(.system(size: 12))
+                                .frame(width: 24, height: 22).background(.panel)
+                                .anchorPreference(key: SpineKey.self, value: .bounds) { $0 }
+                            Text(describe(event)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            if let room = model.saved.rooms.first(where: { $0.id == event.roomID }) { Text(room.name).foregroundStyle(.muted) }
+                        }
+                        .padding(.vertical, 6)
+                    }
                 }
+                // One spine behind the symbols ties the entries into a trail.
+                .backgroundPreferenceValue(SpineKey.self) { anchor in
+                    GeometryReader { geometry in
+                        if let anchor, shown.count > 1 { Rectangle().fill(.rule2).frame(width: 1).offset(x: geometry[anchor].midX) }
+                    }
+                }
+                if events.count > 100 { Notice(text: "Showing the latest 100 of \(events.count).") }
             }
-            if events.count > 100 { Notice(text: "Showing the latest 100 of \(events.count).") }
         }
     }
 
@@ -165,6 +188,12 @@ private struct RecordingDetail: View {
     }
 }
 
+/// Where the symbols of the trail stand.
+private struct SpineKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
 /// Tells you whether to stay in the room or move on.
 private struct WalkStatus: View {
     @Environment(AppModel.self) private var model
@@ -174,17 +203,16 @@ private struct WalkStatus: View {
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
         VStack(alignment: .leading, spacing: 8) {
             switch model.walkScan {
-            case nil: Label("Click the room you're in.", systemImage: "hand.point.up.left")
-            case .waiting(let seconds): Label("Stay here. Scanning for access points in \(seconds) s.", systemImage: "timer")
-            case .scanning: Label("Stay here. Scanning for access points…", systemImage: "dot.radiowaves.left.and.right")
-            case .done: Label { Text("Scan done. Move on when you're ready.") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.statusGood) }
-            case .failed: Label { Text("The scan didn't work. Move on, or come back later to try again.") } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.statusWarning) }
+            case nil: Notice(text: "Click the room you're in.", symbol: "hand.point.up.left", tint: .person)
+            case .waiting(let seconds): Notice(text: "Stay here. Scanning for access points in \(seconds) s.", symbol: "timer", tint: .instrument)
+            case .scanning: Notice(text: "Stay here. Scanning for access points…", symbol: "dot.radiowaves.left.and.right", tint: .instrument)
+            case .done: Notice(text: "Scan done. Move on when you're ready.", symbol: "checkmark.circle.fill", tint: .good)
+            case .failed: Notice(text: "The scan didn't work. Move on, or come back later to try again.", symbol: "exclamationmark.triangle.fill", tint: .person)
             }
             if model.walkScan != nil, let visit = RecordingAnalysis.visits(in: recording, events: events).last, visit.roomID == model.walkRoom {
                 SwitchList(visit: visit)
             }
         }
-        .monospacedDigit()
     }
 }
 
@@ -197,8 +225,8 @@ private struct VisitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(name).font(.body.weight(.semibold))
-                Text("\(format(visit.end.timeIntervalSince(visit.start).rounded(), "s"))").foregroundStyle(.secondary)
+                Text(name).font(.strong)
+                Text("\(format(visit.end.timeIntervalSince(visit.start).rounded(), "s"))").font(.measured).foregroundStyle(.muted)
                 Spacer()
                 reading("Typical", visit.typical)
                 reading("Weakest", visit.weakest)
@@ -211,7 +239,6 @@ private struct VisitRow: View {
                         AccessPointList(scan: AccessPointScan(date: scan.date, heard: scan.heard, link: scan.link)).padding(.top, 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .font(.callout)
                 } else {
                     Notice(text: "The scan couldn't tell whether this was the right access point.", symbol: "questionmark.circle")
                 }
@@ -219,13 +246,12 @@ private struct VisitRow: View {
                 Notice(text: "No scan. Stay about 40 seconds to check for a better access point.", symbol: "questionmark.circle")
             }
         }
-        .monospacedDigit()
     }
 
     private func reading(_ title: String, _ rssi: Int?) -> some View {
-        HStack(spacing: 4) {
-            Text(title).foregroundStyle(.secondary)
-            Text(rssi.map { $0.dBm } ?? "No Wi-Fi").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).font(.label).foregroundStyle(.muted)
+            Text(rssi.map { $0.dBm } ?? "No Wi-Fi").font(.measured).foregroundStyle(rssi.map { Grade.signal($0).color } ?? .muted)
         }
     }
 }
@@ -238,13 +264,12 @@ private struct SwitchList: View {
     var body: some View {
         if visit.switches.isEmpty {
             if let bssid = visit.lastBSSID {
-                Label("Stayed on \(model.directory.label(bssid))", systemImage: "wifi").font(.callout).foregroundStyle(.secondary)
+                Notice(text: "Stayed on \(model.directory.label(bssid))", symbol: "wifi")
             }
         } else {
             ForEach(Array(visit.switches.enumerated()), id: \.offset) { _, item in
-                Label("Switched from \(model.directory.label(item.roam.from)) to \(model.directory.label(item.roam.to)) \(when(item.after)), \(item.roam.rssiBefore.signed) to \(item.roam.rssiAfter.dBm)",
-                      systemImage: "arrow.left.arrow.right")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                Notice(text: "Switched from \(model.directory.label(item.roam.from)) to \(model.directory.label(item.roam.to)) \(when(item.after)), \(item.roam.rssiBefore.signed) to \(item.roam.rssiAfter.dBm)",
+                       symbol: "arrow.left.arrow.right")
             }
         }
     }
