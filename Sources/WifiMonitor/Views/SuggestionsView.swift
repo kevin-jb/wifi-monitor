@@ -79,7 +79,7 @@ struct SuggestionsView: View {
             case .open where nothingMeasured:
                 ContentUnavailableView("Nothing measured yet", systemImage: "lightbulb", description: Text("Measure a few rooms first, including the one nearest your router."))
             case .open:
-                ContentUnavailableView("No problems found", systemImage: "checkmark.circle")
+                ContentUnavailableView(model.issues.isEmpty ? "No problems found" : "No open suggestions", systemImage: "checkmark.circle")
             case .fixed:
                 ContentUnavailableView("Nothing fixed yet", systemImage: "wrench.and.screwdriver", description: Text("After you change something, press I Fixed It on its suggestion. You can then compare your rooms before and after."))
             case .dismissed:

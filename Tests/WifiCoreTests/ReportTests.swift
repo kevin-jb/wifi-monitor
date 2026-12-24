@@ -127,7 +127,7 @@ final class ReportTests: XCTestCase {
     func testNothingOpen() {
         XCTAssertTrue(report().contains("No problems found."))
         XCTAssertFalse(report().contains("## Fixed"))
-        XCTAssertTrue(report(issues: [issue("Hidden", .dismissed)]).contains("No problems found."))
+        XCTAssertTrue(report(issues: [issue("Hidden", .dismissed)]).contains("No open suggestions."))
         let fixed = report(issues: [issue("Solved", .fixed, fixes: [.init(date: t0, note: " \n")])])
         XCTAssertFalse(fixed.contains("No problems found."))
         XCTAssertTrue(fixed.contains("No open suggestions."))
@@ -173,7 +173,7 @@ final class ReportTests: XCTestCase {
         }
         XCTAssertEqual(long { _, _ in }, [])
         XCTAssertEqual(long { if $0 % 10 == 5 { $1.gateway = .lost; $1.internet = .lost } }, ["| \(time(0)) | 5 min 0 s | Wi-Fi patchy, 10% of replies lost |"])
-        XCTAssertEqual(long { $1.internet = .reply(ms: 303) }, ["| \(time(0)) | 5 min 0 s | Internet slow to respond, typically 300 ms |"])
+        XCTAssertEqual(long { $1.internet = .reply(ms: 303) }, ["| \(time(0)) | 5 min 0 s | Internet slow to respond, typically 300 ms longer than from the router |"])
         XCTAssertEqual(long { $1.gateway = .lost; $1.internet = $0 % 10 == 5 ? .lost : .reply(ms: 15) }.last?.hasSuffix("| Connection patchy, 10% of replies lost, cause unknown |"), true)
         XCTAssertEqual(long { if (10..<14).contains($0) { $1.dns = .lost } }, ["| \(time(50)) | 20 s | Looking up website names failed while the internet worked |"])
     }

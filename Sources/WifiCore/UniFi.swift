@@ -279,18 +279,20 @@ public struct APDirectory: Equatable, Sendable {
     private var byHardware: [String: String] = [:]
 
     /// `learned` holds BSSIDs seen while UniFi reported which access point this Mac was on.
-    public init(snapshot: UniFiSnapshot? = nil, learned: [String: String] = [:]) {
+    /// `known` stands in for the snapshot while there is none.
+    public init(snapshot: UniFiSnapshot? = nil, known: [AccessPoint] = [], learned: [String: String] = [:]) {
+        let accessPoints = snapshot?.accessPoints ?? (known.isEmpty ? nil : known)
         var ambiguous: Set<String> = []
-        for ap in snapshot?.accessPoints ?? [] {
+        for ap in accessPoints ?? [] {
             if let key = ap.mac.flatMap(MACAddress.hardwareKey) {
                 if byHardware.updateValue(ap.name, forKey: key) != nil { ambiguous.insert(key) }
             }
         }
         ambiguous.forEach { byHardware[$0] = nil }
         // A learned name that UniFi no longer lists is from before a rename.
-        let current = snapshot.map { Set($0.accessPoints.map(\.name)) }
+        let current = accessPoints.map { Set($0.map(\.name)) }
         byBSSID = learned.filter { current?.contains($0.value) ?? true }
-        for ap in snapshot?.accessPoints ?? [] { ap.bssids.forEach { byBSSID[$0] = ap.name } }
+        for ap in accessPoints ?? [] { ap.bssids.forEach { byBSSID[$0] = ap.name } }
     }
 
     public func name(_ bssid: String?) -> String? {
