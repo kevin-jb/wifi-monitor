@@ -23,28 +23,14 @@ struct SuggestionsView: View {
                         ContentUnavailableView("No problems found", systemImage: "checkmark.circle").frame(minHeight: 300)
                     }
                 } else {
-                    Notice(text: "Change one thing at a time, then measure the same rooms again to see whether it helped.", symbol: "arrow.triangle.2.circlepath")
+                    Text("Change one thing at a time, then measure the same rooms again to see whether it helped.").foregroundStyle(.secondary)
                 }
-                ForEach(model.findings) { finding in
-                    Card {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label { Text(finding.severity.label).foregroundStyle(.secondary) } icon: {
-                                Image(systemName: finding.severity.symbol).foregroundStyle(finding.severity.color)
-                            }.font(.callout)
-                            Text(finding.title).font(.headline)
-                            Text(finding.evidence)
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(finding.suggestions.enumerated()), id: \.offset) { index, suggestion in
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
-                                    Text(suggestion)
-                                }
-                            }
-                        }
+                ForEach([Finding.Severity.critical, .warning, .info], id: \.self) { severity in
+                    let group = model.findings.filter { $0.severity == severity }
+                    if !group.isEmpty {
+                        heading(severity, count: group.count)
+                        ForEach(group) { FindingCard(finding: $0) }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
                 }
             }
             .padding(20)
@@ -54,6 +40,40 @@ struct SuggestionsView: View {
                       contentType: UTType(filenameExtension: "md") ?? .plainText, defaultFilename: "Wi-Fi report") { result in
             if case .failure(let error) = result { model.errorMessage = error.localizedDescription }
         }
+    }
+
+    private func heading(_ severity: Finding.Severity, count: Int) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: severity.symbol).foregroundStyle(severity.color)
+            Text(severity.label)
+            Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .font(.title3.weight(.medium))
+        .padding(.top, 16).padding(.bottom, -4) // Closer to its own cards than to the ones above.
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct FindingCard: View {
+    var finding: Finding
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(finding.title).font(.headline)
+                Text(finding.evidence.withMinusSigns)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(finding.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
+                        Text(suggestion.withMinusSigns)
+                    }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
     }
 }
 

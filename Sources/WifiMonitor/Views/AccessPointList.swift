@@ -11,7 +11,7 @@ struct AccessPointList: View {
         if radios.isEmpty {
             Text("None of your access points were heard. Try again in a minute.").foregroundStyle(.secondary)
         } else {
-            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 6) {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
                 GridRow {
                     Text("Access point")
                     Text("Signal")
@@ -23,7 +23,7 @@ struct AccessPointList: View {
                 ForEach(radios) { radio in
                     GridRow {
                         Text(radio.name).fontWeight(radio.isInUse ? .semibold : .regular)
-                        Text("\(radio.rssi) dBm").foregroundStyle(Grade.signal(radio.rssi).textColor)
+                        Text(radio.rssi.dBm).foregroundStyle(Grade.signal(radio.rssi).textColor)
                         Text(radio.band.rawValue)
                         Text("\(radio.channel)")
                         if radio.isInUse { Label("Your Mac was using this", systemImage: "laptopcomputer").foregroundStyle(.secondary) } else { Text("") }

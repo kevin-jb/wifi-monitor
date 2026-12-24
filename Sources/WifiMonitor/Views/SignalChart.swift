@@ -79,17 +79,17 @@ struct SignalChart: View {
                     .foregroundStyle(Color.gray.opacity(index % 2 == 0 ? 0.3 : 0.18))
                     .annotation(position: .overlay) { context in
                         if context.targetSize.width > 24 {
-                            Text(visit.room).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 3)
+                            Text(visit.room).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 4)
                                 .frame(maxWidth: context.targetSize.width)
                         }
                     }
             }
             ForEach(roams) { event in
-                RuleMark(x: .value("Time", event.end)).foregroundStyle(Color.primary.opacity(0.45)).lineStyle(.init(lineWidth: 1))
+                RuleMark(x: .value("Time", event.end), yStart: .value("Signal", -95), yEnd: .value("Signal", -20)).foregroundStyle(Color.primary.opacity(0.45)).lineStyle(.init(lineWidth: 1))
                     .annotation(position: .trailing, alignment: .bottom, overflowResolution: .init(x: .fit(to: .chart))) {
                         // More labels than this would cover the line.
                         if roams.count <= 8, case .roam(let roam) = event.kind {
-                            Text("→ \(directory.label(roam.to))").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 3)
+                            Text("→ \(directory.label(roam.to))").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 4)
                         }
                     }
             }
@@ -104,8 +104,15 @@ struct SignalChart: View {
         .chartLegend(.visible)
         .chartYScale(domain: -95 ... (visits.isEmpty ? -20 : -10))
         .chartYAxis {
-            AxisMarks(values: [-90, -80, -70, -60, -50, -40, -30, -20]) {
-                AxisGridLine(stroke: .init(lineWidth: 0.5))
+            // Few and faint, and clear of the zone names, so that the signal line stands out.
+            AxisMarks(values: [-80, -60, -40, -20]) { mark in
+                AxisGridLine(stroke: .init(lineWidth: 0.5)).foregroundStyle(Color.primary.opacity(0.1))
+                AxisValueLabel { Text((mark.as(Int.self) ?? 0).signed) }
+            }
+        }
+        .chartXAxis {
+            AxisMarks {
+                AxisTick()
                 AxisValueLabel()
             }
         }
@@ -115,9 +122,9 @@ struct SignalChart: View {
 
     private func zone(_ grade: Grade, from low: Int, to high: Int) -> some ChartContent {
         RectangleMark(yStart: .value("Signal", low), yEnd: .value("Signal", high))
-            .foregroundStyle(grade.color.opacity(0.13))
-            .annotation(position: .overlay, alignment: grade == .poor ? .bottomLeading : .topLeading) {
-                Text(grade.rawValue).font(.caption2).foregroundStyle(grade.textColor).padding(3)
+            .foregroundStyle(grade.color.opacity(0.08))
+            .annotation(position: .overlay, alignment: .topLeading) {
+                Text(grade.rawValue).font(.caption2).foregroundStyle(grade.textColor).padding(.horizontal, 4).padding(.top, 4)
             }
             .accessibilityHidden(true)
     }
@@ -130,8 +137,8 @@ struct SignalChart: View {
     }
 
     private func readout(_ dot: Dot) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(dot.rssi) dBm").font(.callout.weight(.semibold)).monospacedDigit()
+        VStack(alignment: .leading, spacing: 4) {
+            Text(dot.rssi.dBm).font(.callout.weight(.semibold)).monospacedDigit()
             if let visit = visits.last(where: { $0.start <= dot.date && dot.date <= $0.end }) { Text(visit.room).font(.caption) }
             Text(dot.name).font(.caption)
             Text(dot.date, format: .dateTime.hour().minute().second()).font(.caption).foregroundStyle(.secondary)

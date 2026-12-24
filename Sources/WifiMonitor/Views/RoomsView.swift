@@ -6,6 +6,7 @@ struct RoomsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("speedTest") private var speedTest = true
     @ViewState private var newRoom = ""
+    @ViewState private var columns = 2
 
     var body: some View {
         NavigationStack {
@@ -23,16 +24,33 @@ struct RoomsView: View {
                                                description: Text("Then take your Mac there, put it where you normally use it, and press Measure."))
                             .frame(minHeight: 300)
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 16, alignment: .top)], spacing: 16) {
-                        ForEach(model.saved.rooms) { room in
-                            RoomCard(room: room, summary: model.summaries.first { $0.id == room.id }, speedTest: speedTest)
-                        }
-                    }
+                    cards
                 }
+                // As many columns as fit cards at least 270 wide, 16 apart.
+                .onGeometryChange(for: Int.self) { max(1, Int(($0.size.width + 16) / 286)) } action: { columns = $0 }
                 .padding(20)
             }
             .navigationDestination(for: Room.self) { RoomDetail(roomID: $0.id) }
         }
+    }
+
+    /// A `Grid`, because a lazy one doesn't give cards in the same row the same height.
+    private var cards: some View {
+        let rooms = model.saved.rooms
+        return Grid(horizontalSpacing: 16, verticalSpacing: 16) {
+            ForEach(Array(stride(from: 0, to: rooms.count, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(rooms[start..<min(start + columns, rooms.count)]) { room in
+                        RoomCard(room: room, summary: model.summaries.first { $0.id == room.id }, speedTest: speedTest)
+                    }
+                    // Keeps the cards of a short last row as narrow as the others.
+                    ForEach(0..<max(0, start + columns - rooms.count), id: \.self) { _ in
+                        Color.clear.gridCellUnsizedAxes(.vertical)
+                    }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func add() {
@@ -48,16 +66,16 @@ private struct RoomCard: View {
     var speedTest: Bool
 
     var body: some View {
-        Card {
-            HStack {
+        Card(fillsHeight: true) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(room.name).font(.headline).lineLimit(1)
                 Spacer()
                 if let summary { ScoreLabel(summary: summary) }
             }
             if let summary {
                 let m = summary.measurement
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    Stat(title: "Signal", value: summary.rssi.dBm, help: MeasureHelp.signal, grade: .signal(summary.rssi))
                     Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"), help: MeasureHelp.download)
                     Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
                     Stat(title: "Lost packets", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
@@ -67,23 +85,26 @@ private struct RoomCard: View {
             } else {
                 Text("Not measured yet").foregroundStyle(.secondary)
             }
-            if let measuring = model.measuring, measuring.room.id == room.id {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(measuring.stage.rawValue + "…").font(.callout).lineLimit(1)
-                    Spacer()
-                    Button("Cancel") { model.cancelMeasuring() }
-                }
-            } else {
-                HStack {
-                    Button("Measure") { model.measure(room, speedTest: speedTest) }.disabled(model.isBusy || model.isDemo)
-                    Spacer()
-                    if let summary {
-                        Text(summary.measurement.date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if let measuring = model.measuring, measuring.room.id == room.id {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(measuring.stage.rawValue + "…").font(.callout).lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { model.cancelMeasuring() }
                     }
-                    NavigationLink("Details", value: room)
+                } else {
+                    HStack {
+                        Button("Measure") { model.measure(room, speedTest: speedTest) }.disabled(model.isBusy || model.isDemo)
+                        Spacer()
+                        if let summary {
+                            Text(summary.measurement.date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        NavigationLink("Details", value: room)
+                    }
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .bottom) // Lines up the buttons of cards in the same row.
         }
     }
 }
@@ -92,9 +113,11 @@ struct ScoreLabel: View {
     var summary: RoomSummary
 
     var body: some View {
-        HStack(spacing: 4) {
-            Label { Text("\(summary.score) \(summary.grade.rawValue)").monospacedDigit() } icon: {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(summary.score)").font(.system(size: 28, weight: .medium)).monospacedDigit()
+            HStack(spacing: 4) {
                 Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color)
+                Text(summary.grade.rawValue)
             }
             InfoButton(help: MeasureHelp.score)
         }
@@ -116,9 +139,9 @@ private struct RoomDetail: View {
             let summary = model.summaries.first { $0.id == roomID }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(room.name).font(.title2.weight(.semibold))
-                        if let summary { ScoreLabel(summary: summary) }
+                        if let summary { ScoreLabel(summary: summary).padding(.leading, 12) }
                         Spacer()
                         Button("Rename…") { name = room.name; renaming = true }
                         Button("Delete…", role: .destructive) { deleting = true }
@@ -149,8 +172,8 @@ private struct RoomDetail: View {
         let m = summary.measurement
         return Card {
             Text("Latest, \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
-                Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), alignment: .leading, spacing: 16) {
+                Stat(title: "Signal", value: summary.rssi.dBm, help: MeasureHelp.signal, grade: .signal(summary.rssi))
                 Stat(title: "Margin over noise", value: summary.snr.map { "\($0) dB" } ?? "–", help: MeasureHelp.noiseMargin)
                 Stat(title: "Access point", value: model.directory.label(summary.link.bssid), help: MeasureHelp.accessPoint)
                 Stat(title: "Band", value: summary.link.band?.rawValue ?? "–", help: MeasureHelp.band)
@@ -188,7 +211,7 @@ private struct RoomDetail: View {
                     TableColumn("When") { Text($0.date, format: .dateTime.month().day().hour().minute()) }
                     TableColumn("Signal") { m in
                         let rssi = Stats.median(m.samples.map(\.rssi))
-                        Text(rssi.map { "\($0) dBm" } ?? "–").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .primary).help(MeasureHelp.signal)
+                        Text(rssi.map { $0.dBm } ?? "–").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .primary).help(MeasureHelp.signal)
                     }
                     TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")).help(MeasureHelp.routerDelay) }
                     TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")).help(MeasureHelp.routerLoss) }
@@ -206,12 +229,12 @@ private struct RoomDetail: View {
         if !networks.isEmpty {
             Card {
                 InfoTitle("Strongest networks heard here", help: MeasureHelp.heardNetworks).font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
                     ForEach(networks, id: \.offset) { _, network in
                         GridRow {
                             Text(network.ssid ?? "Hidden network").fontWeight(network.ssid == summary.link.ssid ? .semibold : .regular)
                             Text(model.directory.name(network.bssid) ?? "").foregroundStyle(.secondary)
-                            Text("\(network.rssi) dBm").monospacedDigit().foregroundStyle(Grade.signal(network.rssi).textColor)
+                            Text(network.rssi.dBm).monospacedDigit().foregroundStyle(Grade.signal(network.rssi).textColor)
                             Text("\(network.band.rawValue), channel \(network.channel)").foregroundStyle(.secondary)
                         }
                     }

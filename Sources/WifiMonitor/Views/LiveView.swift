@@ -48,7 +48,7 @@ struct LiveView: View {
         let grade = Grade.signal(sample.rssi)
         return Card {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("\(sample.rssi)").font(.system(size: 56, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
+                Text(sample.rssi.signed).font(.system(size: 56, weight: .medium)).monospacedDigit().contentTransition(.numericText())
                     .foregroundStyle(grade.textColor)
                 Text("dBm").font(.title3).foregroundStyle(.secondary)
                 Label { Text("\(grade.rawValue) signal") } icon: { Image(systemName: grade.symbol).foregroundStyle(grade.color) }
@@ -57,7 +57,7 @@ struct LiveView: View {
                 Spacer()
             }
             .accessibilityElement(children: .combine)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), alignment: .leading, spacing: 16) {
                 Stat(title: "Network", value: sample.ssid ?? "Hidden by macOS", help: MeasureHelp.network)
                 Stat(title: "Access point", value: model.directory.label(sample.bssid), help: MeasureHelp.accessPoint)
                 Stat(title: "Band", value: [sample.band?.rawValue, sample.phyMode].compactMap { $0 }.joined(separator: ", "), help: MeasureHelp.band)

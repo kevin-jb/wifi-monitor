@@ -56,7 +56,20 @@ extension Finding.Severity {
 func format(_ value: Double?, _ unit: String) -> String {
     guard let value else { return "–" }
     let digits = value < 10 && value != value.rounded() ? 1 : 0
-    return value.formatted(.number.precision(.fractionLength(digits))) + (unit == "%" ? "%" : " " + unit)
+    // The app is in English and writes "2.4 GHz", so its figures use a point everywhere.
+    let number = value.formatted(.number.precision(.fractionLength(digits)).locale(Locale(identifier: "en_US")))
+    return number + (unit == "%" ? "%" : " " + unit)
+}
+
+extension Int {
+    /// With a real minus sign, which is as wide as the digits. A hyphen isn't.
+    var signed: String { self < 0 ? "\u{2212}\(magnitude)" : "\(self)" }
+    var dBm: String { signed + " dBm" }
+}
+
+extension String {
+    /// Gives negative numbers in running text a real minus sign.
+    var withMinusSigns: String { replacingOccurrences(of: "(^|\\s)-(?=[0-9])", with: "$1\u{2212}", options: .regularExpression) }
 }
 
 struct Stat: View {
@@ -67,7 +80,7 @@ struct Stat: View {
     var grade: Grade?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             InfoTitle(title, help: help).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(grade?.textColor ?? .primary)
@@ -96,31 +109,37 @@ struct InfoTitle: View {
 struct InfoButton: View {
     var help: String
     @ViewState private var isOpen = false
+    @ViewState private var isHovered = false
 
     var body: some View {
         Button { isOpen.toggle() } label: {
-            // A fixed size, so that it's as easy to hit next to a caption as next to a headline.
-            Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(.secondary)
-                .padding(5).contentShape(Rectangle())
+            // Quiet, because there's one next to every measure, but as easy to hit as a larger icon.
+            Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary).opacity(isHovered || isOpen ? 1 : 0.7)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(-5) // The larger click area shouldn't push the layout apart.
+        .onHover { isHovered = $0 }
+        .padding(-6) // The larger click area shouldn't push the layout apart.
         .accessibilityLabel("Explain")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            Text(help).font(.body).foregroundStyle(.primary)
-                .frame(width: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(14)
+            Text(help.withMinusSigns).font(.body).foregroundStyle(.primary)
+                .frame(width: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(16)
         }
     }
 }
 
 struct Card<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    /// Grows to the height on offer, so that cards side by side match.
+    var fillsHeight = false
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content }
             .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+            .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
+            .background(colorScheme == .dark ? Color.white.opacity(0.05) : .white, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
     }
 }
 
