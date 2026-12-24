@@ -180,8 +180,13 @@ final class ReportTests: XCTestCase {
 
     func testOnlySwitchesThatHurtAreListed() {
         func walk(before: Int, lost: Bool = false) -> Recording {
-            Recording(kind: .walk, intervalSeconds: 1, points: (0..<5).map { point(Double($0), rssi: before) }
-                + (5..<10).map { point(Double($0), bssid: office, rssi: -50, gateway: lost && $0 < 7 ? .lost : .reply(ms: 3), internet: lost && $0 < 7 ? .lost : .reply(ms: 9)) })
+            // In steps, because older compilers give up on it as one expression.
+            var points: [RecordingPoint] = (0..<5).map { point(Double($0), rssi: before) }
+            for n in 5..<10 {
+                let isLost = lost && n < 7
+                points.append(point(Double(n), bssid: office, rssi: -50, gateway: isLost ? .lost : .reply(ms: 3), internet: isLost ? .lost : .reply(ms: 9)))
+            }
+            return Recording(kind: .walk, intervalSeconds: 1, points: points)
         }
         let fine = report(recordings: [walk(before: -60)])
         XCTAssertTrue(fine.contains("### Walk Test, "))
