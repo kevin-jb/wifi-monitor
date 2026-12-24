@@ -1,0 +1,36 @@
+name: Build
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test
+      - name: Build the app
+        run: ./scripts/build-app.sh
+      - name: Check the Apple tools the app depends on
+        run: |
+          /sbin/ping -n -b lo0 -c 3 -i 0.2 -W 1000 127.0.0.1
+          /usr/bin/networkQuality -c -I "$(route -n get default | awk '/interface:/ {print $2}')"
+      - name: Open every page and take screenshots
+        run: |
+          mkdir shots
+          for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions UniFi; do
+            "build/WiFi Monitor.app/Contents/MacOS/WifiMonitor" --demo -page "$page" &
+            pid=$!
+            sleep 6
+            kill -0 $pid
+            screencapture -x "shots/$page.png"
+            kill $pid
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots

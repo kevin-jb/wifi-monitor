@@ -1,0 +1,303 @@
+import Foundation
+
+public struct AccessPoint: Codable, Equatable, Identifiable, Sendable {
+    public struct Radio: Codable, Equatable, Sendable {
+        public var band: Band
+        public var channel: Int?
+        public var widthMHz: Int?
+        public var retriesPercent: Double?
+        // The rest come from the older endpoints and may be missing.
+        public var txPowerDBm: Int?
+        public var powerMode: String?
+        public var utilizationPercent: Double?
+        public var clientCount: Int?
+
+        public init(band: Band, channel: Int? = nil, widthMHz: Int? = nil, retriesPercent: Double? = nil,
+                    txPowerDBm: Int? = nil, powerMode: String? = nil, utilizationPercent: Double? = nil, clientCount: Int? = nil) {
+            self.band = band
+            self.channel = channel
+            self.widthMHz = widthMHz
+            self.retriesPercent = retriesPercent
+            self.txPowerDBm = txPowerDBm
+            self.powerMode = powerMode
+            self.utilizationPercent = utilizationPercent
+            self.clientCount = clientCount
+        }
+    }
+
+    public var id: String
+    public var name: String
+    public var model: String?
+    public var mac: String?
+    public var online: Bool
+    public var firmwareUpdatable: Bool
+    public var radios: [Radio]
+    public var bssids: [String]
+    public var wirelessUplink: Bool?
+
+    public init(id: String, name: String, model: String? = nil, mac: String? = nil, online: Bool = true,
+                firmwareUpdatable: Bool = false, radios: [Radio] = [], bssids: [String] = [], wirelessUplink: Bool? = nil) {
+        self.id = id
+        self.name = name
+        self.model = model
+        self.mac = mac.flatMap(MACAddress.normalize)
+        self.online = online
+        self.firmwareUpdatable = firmwareUpdatable
+        self.radios = radios
+        self.bssids = bssids.compactMap(MACAddress.normalize)
+        self.wirelessUplink = wirelessUplink
+    }
+}
+
+public struct UniFiSnapshot: Codable, Equatable, Sendable {
+    public var date: Date
+    public var siteName: String
+    public var accessPoints: [AccessPoint]
+    /// The access point UniFi says this Mac is connected to.
+    public var thisMacAccessPointID: String?
+    /// How strongly the access point hears this Mac. Often weaker than the reverse.
+    public var thisMacSignalAtAP: Int?
+    public var hasExtendedStats: Bool
+
+    public init(date: Date, siteName: String, accessPoints: [AccessPoint], thisMacAccessPointID: String? = nil,
+                thisMacSignalAtAP: Int? = nil, hasExtendedStats: Bool = false) {
+        self.date = date
+        self.siteName = siteName
+        self.accessPoints = accessPoints
+        self.thisMacAccessPointID = thisMacAccessPointID
+        self.thisMacSignalAtAP = thisMacSignalAtAP
+        self.hasExtendedStats = hasExtendedStats
+    }
+}
+
+/// The only way the app talks to UniFi. It can GET and nothing else, so no code
+/// path can change a setting even if the API key would allow it.
+public protocol ReadOnlyTransport: Sendable {
+    func get(_ url: URL, headers: [String: String]) async throws -> (status: Int, body: Data)
+}
+
+public enum UniFiError: LocalizedError, Equatable {
+    case badAddress, unauthorized, notFound, http(Int), unexpectedResponse, noSites
+
+    public var errorDescription: String? {
+        switch self {
+        case .badAddress: return "Enter your console's local address, such as 192.168.1.1."
+        case .unauthorized: return "The console rejected the API key. Check that you copied all of it and that it hasn't been revoked."
+        case .notFound: return "This console doesn't offer the UniFi Network API. Update the UniFi Network application, then try again."
+        case .http(let code): return "The console answered with error \(code)."
+        case .unexpectedResponse: return "The console's answer wasn't in the expected format. Check that this address is your UniFi console."
+        case .noSites: return "The API key can't see any UniFi sites."
+        }
+    }
+}
+
+public struct UniFiClient: Sendable {
+    let base: URL
+    let apiKey: String
+    let transport: any ReadOnlyTransport
+
+    public init(address: String, apiKey: String, transport: any ReadOnlyTransport) throws {
+        self.base = try Self.baseURL(from: address)
+        self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.transport = transport
+    }
+
+    /// Accepts "192.168.1.1", "unifi.local:8443" or an https URL. Plain http is
+    /// refused because it would expose the API key.
+    public static func baseURL(from address: String) throws -> URL {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "https://" + text }
+        guard let parts = URLComponents(string: text), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil
+        else { throw UniFiError.badAddress }
+        var clean = URLComponents()
+        clean.scheme = "https"
+        clean.host = host
+        clean.port = parts.port
+        guard let url = clean.url else { throw UniFiError.badAddress }
+        return url
+    }
+
+    public func snapshot(localIP: String?, now: Date = Date()) async throws -> UniFiSnapshot {
+        let sites = try await list("sites")
+        guard let site = sites.first(where: { $0["internalReference"].string == "default" }) ?? sites.first,
+              let siteID = site["id"].string
+        else { throw UniFiError.noSites }
+
+        var accessPoints: [AccessPoint] = []
+        for device in try await list("sites/\(siteID)/devices") {
+            guard let id = device["id"].string,
+                  device["features"].names.contains("accessPoint") || device["interfaces"].names.contains("radios")
+            else { continue }
+            let path = "sites/\(siteID)/devices/\(id)"
+            // Offline devices and older versions may not answer these.
+            let details = try? await get(path)
+            var stats = try? await get(path + "/statistics/latest")
+            if stats == nil { stats = try? await get(path + "/statistics") }
+            accessPoints.append(Self.accessPoint(id: id, device: device, details: details ?? .null, stats: stats ?? .null))
+        }
+
+        var snapshot = UniFiSnapshot(date: now, siteName: site["name"].string ?? "UniFi", accessPoints: accessPoints)
+        if let localIP, let clients = try? await list("sites/\(siteID)/clients") {
+            snapshot.thisMacAccessPointID = clients.first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string
+        }
+        await addExtendedStats(to: &snapshot, site: site["internalReference"].string ?? "default", localIP: localIP)
+        return snapshot
+    }
+
+    static func accessPoint(id: String, device: JSONValue, details: JSONValue, stats: JSONValue) -> AccessPoint {
+        var radios: [AccessPoint.Radio] = details["interfaces"]["radios"].array.compactMap { radio in
+            guard let band = band(gigahertz: radio["frequencyGHz"].double) else { return nil }
+            return .init(band: band, channel: radio["channel"].int, widthMHz: radio["channelWidthMHz"].int)
+        }
+        for radio in stats["interfaces"]["radios"].array {
+            guard let band = band(gigahertz: radio["frequencyGHz"].double),
+                  let index = radios.firstIndex(where: { $0.band == band }) else { continue }
+            radios[index].retriesPercent = radio["txRetriesPct"].double
+        }
+        return AccessPoint(
+            id: id,
+            name: device["name"].string ?? device["model"].string ?? "Access point",
+            model: device["model"].string,
+            mac: device["macAddress"].string,
+            online: device["state"].string.map { $0.uppercased() == "ONLINE" } ?? true,
+            firmwareUpdatable: device["firmwareUpdatable"].bool ?? false,
+            radios: radios
+        )
+    }
+
+    /// Airtime use, transmit power and BSSIDs exist only in the older endpoints.
+    /// Ubiquiti doesn't document API keys for them, so failure is expected on some
+    /// consoles and leaves the snapshot as it was.
+    private func addExtendedStats(to snapshot: inout UniFiSnapshot, site: String, localIP: String?) async {
+        guard let safeSite = site.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let devices = try? await request("proxy/network/api/s/\(safeSite)/stat/device")["data"].array,
+              !devices.isEmpty
+        else { return }
+        snapshot.hasExtendedStats = Self.mergeExtended(devices, into: &snapshot)
+
+        guard let localIP, let clients = try? await request("proxy/network/api/s/\(safeSite)/stat/sta")["data"].array,
+              let me = clients.first(where: { $0["ip"].string == localIP })
+        else { return }
+        snapshot.thisMacSignalAtAP = me["signal"].int
+        if snapshot.thisMacAccessPointID == nil, let apMAC = me["ap_mac"].string.flatMap(MACAddress.normalize) {
+            snapshot.thisMacAccessPointID = snapshot.accessPoints.first { $0.mac == apMAC }?.id
+        }
+    }
+
+    static func mergeExtended(_ devices: [JSONValue], into snapshot: inout UniFiSnapshot) -> Bool {
+        var matched = false
+        for device in devices {
+            guard let mac = device["mac"].string.flatMap(MACAddress.normalize),
+                  let index = snapshot.accessPoints.firstIndex(where: { $0.mac == mac }) else { continue }
+            matched = true
+            var ap = snapshot.accessPoints[index]
+            ap.bssids = device["vap_table"].array.compactMap { $0["bssid"].string.flatMap(MACAddress.normalize) }
+            if let uplink = device["uplink"]["type"].string { ap.wirelessUplink = uplink == "wireless" }
+            for (table, isStats) in [("radio_table", false), ("radio_table_stats", true)] {
+                for entry in device[table].array {
+                    guard let band = band(code: entry["radio"].string) else { continue }
+                    if !ap.radios.contains(where: { $0.band == band }) { ap.radios.append(.init(band: band)) }
+                    let r = ap.radios.firstIndex { $0.band == band }!
+                    // "auto" is a valid channel setting, so only take numbers.
+                    ap.radios[r].channel = ap.radios[r].channel ?? entry["channel"].int
+                    if isStats {
+                        ap.radios[r].txPowerDBm = entry["tx_power"].int
+                        ap.radios[r].utilizationPercent = entry["cu_total"].double
+                        ap.radios[r].clientCount = entry["num_sta"].int
+                    } else {
+                        ap.radios[r].powerMode = entry["tx_power_mode"].string
+                        ap.radios[r].widthMHz = ap.radios[r].widthMHz ?? entry["ht"].int
+                    }
+                }
+            }
+            snapshot.accessPoints[index] = ap
+        }
+        return matched
+    }
+
+    private static func band(gigahertz: Double?) -> Band? {
+        switch gigahertz {
+        case 2.4: return .ghz2
+        case 5: return .ghz5
+        case 6: return .ghz6
+        default: return nil
+        }
+    }
+
+    private static func band(code: String?) -> Band? {
+        switch code {
+        case "ng": return .ghz2
+        case "na": return .ghz5
+        case "6e": return .ghz6
+        default: return nil
+        }
+    }
+
+    // MARK: Requests
+
+    private func get(_ path: String, query: String? = nil) async throws -> JSONValue {
+        try await request("proxy/network/integration/v1/" + path, query: query)
+    }
+
+    private func list(_ path: String) async throws -> [JSONValue] {
+        var items: [JSONValue] = []
+        while true {
+            let page = try await get(path, query: "offset=\(items.count)&limit=100")
+            guard case .array(let data) = page["data"] else { throw UniFiError.unexpectedResponse }
+            items += data
+            if data.isEmpty || items.count >= (page["totalCount"].int ?? 0) { return items }
+        }
+    }
+
+    private func request(_ path: String, query: String? = nil) async throws -> JSONValue {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        parts.path = "/" + path
+        parts.query = query
+        guard let url = parts.url else { throw UniFiError.badAddress }
+        let (status, body) = try await transport.get(url, headers: ["X-API-KEY": apiKey, "Accept": "application/json"])
+        switch status {
+        case 200..<300: break
+        case 401, 403: throw UniFiError.unauthorized
+        case 404: throw UniFiError.notFound
+        default: throw UniFiError.http(status)
+        }
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: body) else { throw UniFiError.unexpectedResponse }
+        return json
+    }
+}
+
+/// Turns BSSIDs into access point names.
+public struct APDirectory: Equatable, Sendable {
+    private var byBSSID: [String: String] = [:]
+    private var byHardware: [String: String] = [:]
+
+    /// `learned` holds BSSIDs seen while UniFi reported which access point this Mac was on.
+    public init(snapshot: UniFiSnapshot? = nil, learned: [String: String] = [:]) {
+        var ambiguous: Set<String> = []
+        for ap in snapshot?.accessPoints ?? [] {
+            if let key = ap.mac.flatMap(MACAddress.hardwareKey) {
+                if byHardware.updateValue(ap.name, forKey: key) != nil { ambiguous.insert(key) }
+            }
+        }
+        ambiguous.forEach { byHardware[$0] = nil }
+        byBSSID = learned
+        for ap in snapshot?.accessPoints ?? [] { ap.bssids.forEach { byBSSID[$0] = ap.name } }
+    }
+
+    public func name(_ bssid: String?) -> String? {
+        guard let bssid else { return nil }
+        return byBSSID[bssid] ?? MACAddress.hardwareKey(bssid).flatMap { byHardware[$0] }
+    }
+
+    /// Same value for every radio and network of one access point.
+    public func identity(_ bssid: String) -> String {
+        name(bssid) ?? MACAddress.hardwareKey(bssid) ?? bssid
+    }
+
+    /// A name for display, falling back to the end of the BSSID.
+    public func label(_ bssid: String?) -> String {
+        guard let bssid else { return "Unknown access point" }
+        return name(bssid) ?? "AP …\(bssid.suffix(8))"
+    }
+}

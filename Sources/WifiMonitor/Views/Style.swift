@@ -1,0 +1,83 @@
+import SwiftUI
+import WifiCore
+
+extension Color {
+    private init(light: UInt32, dark: UInt32) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
+
+    /// Fixed order, chosen to stay distinguishable with colour blindness.
+    static let series: [Color] = [
+        Color(light: 0x257DE0, dark: 0x338CED), Color(light: 0xF47230, dark: 0xE76624), Color(light: 0x00B894, dark: 0x00A888),
+        Color(light: 0xF2A600, dark: 0xD28E05), Color(light: 0xEE7FAC, dark: 0xE24D8B), Color(light: 0x008A17, dark: 0x0AAC23),
+    ]
+    static let statusGood = Color(light: 0x0AAC23, dark: 0x0AAC23)
+    static let statusWarning = Color(light: 0xFBB315, dark: 0xFBB315)
+    static let statusCritical = Color(light: 0xDC3C3D, dark: 0xDC3C3D)
+}
+
+extension Grade {
+    var color: Color {
+        switch self { case .good: .statusGood; case .fair: .statusWarning; case .poor: .statusCritical }
+    }
+    var symbol: String {
+        switch self { case .good: "checkmark.circle.fill"; case .fair: "exclamationmark.circle.fill"; case .poor: "xmark.octagon.fill" }
+    }
+}
+
+extension Finding.Severity {
+    var color: Color {
+        switch self { case .info: .secondary; case .warning: .statusWarning; case .critical: .statusCritical }
+    }
+    var symbol: String {
+        switch self { case .info: "info.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .critical: "xmark.octagon.fill" }
+    }
+    var label: String {
+        switch self { case .info: "Good to know"; case .warning: "Worth fixing"; case .critical: "Fix first" }
+    }
+}
+
+func format(_ value: Double?, _ unit: String) -> String {
+    guard let value else { return "–" }
+    let digits = value < 10 && value != value.rounded() ? 1 : 0
+    return value.formatted(.number.precision(.fractionLength(digits))) + (unit == "%" ? "%" : " " + unit)
+}
+
+struct Stat: View {
+    var title: String
+    var value: String
+    var help = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { content }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct Notice: View {
+    var text: String
+    var symbol = "info.circle"
+
+    var body: some View {
+        Label(text, systemImage: symbol).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}

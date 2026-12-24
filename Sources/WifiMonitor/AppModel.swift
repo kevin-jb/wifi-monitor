@@ -1,0 +1,294 @@
+import Foundation
+import Observation
+import WifiCore
+
+@MainActor @Observable
+final class AppModel {
+    enum Stage: String {
+        case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Listening for nearby networks"
+    }
+    struct Measuring: Equatable { var room: Room; var stage: Stage }
+
+    enum Console: Equatable {
+        case off, connecting, connected
+        case needsTrust(UntrustedCertificate)
+        case failed(String)
+    }
+
+    let isDemo: Bool
+    let location = LocationPermission()
+
+    private(set) var saved = SavedData()
+    private(set) var recordings: [Recording] = []
+    private(set) var summaries: [RoomSummary] = []
+    private(set) var findings: [Finding] = []
+    private(set) var directory = APDirectory()
+
+    /// The last few minutes of readings. A nil sample means not connected.
+    private(set) var live: [RecordingPoint] = []
+    private(set) var measuring: Measuring?
+    private(set) var recording: Recording?
+    var walkRoom: UUID?
+    var errorMessage: String?
+
+    private(set) var console: Console = .off
+    private(set) var snapshot: UniFiSnapshot?
+
+    @ObservationIgnored private let store: Store
+    @ObservationIgnored private var canSave = true
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var measureTask: Task<Void, Never>?
+    @ObservationIgnored private var recordTask: Task<Void, Never>?
+
+    var consoleAddress: String { UserDefaults.standard.string(forKey: "consoleAddress") ?? "" }
+
+    init(demo: Bool) {
+        isDemo = demo
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        store = Store(folder: support.appendingPathComponent("WiFi Monitor"))
+        if demo {
+            saved = DemoData.data()
+            recordings = [DemoData.walk(rooms: saved.rooms)]
+            snapshot = DemoData.snapshot
+            console = .connected
+            live = recordings[0].points.enumerated().map { index, point in
+                var point = point
+                point.date = Date().addingTimeInterval(Double(index - 90))
+                return point
+            }
+        } else {
+            do { saved = try store.load() } catch {
+                canSave = false
+                errorMessage = "Your saved rooms couldn't be read, so nothing will be saved this time, to protect the file. It's in \(support.path)/WiFi Monitor/data.json."
+            }
+            recordings = store.loadRecordings()
+        }
+        refresh()
+    }
+
+    func start() async {
+        guard !isDemo, !started else { return }
+        started = true
+        if location.status == .notDetermined { location.request() }
+        if !consoleAddress.isEmpty, let key = Keychain.read() {
+            Task { await connect(address: consoleAddress, key: key) }
+        }
+        while !Task.isCancelled {
+            live.append(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
+            live.removeFirst(max(0, live.count - 180))
+            try? await Task.sleep(for: .seconds(1))
+        }
+        started = false
+    }
+
+    private func refresh() {
+        directory = APDirectory(snapshot: snapshot, learned: saved.learnedAccessPoints)
+        summaries = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements)
+        // Only the newest of each kind, so that problems you've fixed disappear
+        // once you record again.
+        let newest = [Recording.Kind.walk, .watch].compactMap { kind in recordings.first { $0.kind == kind } }
+        findings = Diagnosis(rooms: summaries, recordings: newest, unifi: snapshot, directory: directory).findings()
+    }
+
+    private func save() {
+        refresh()
+        guard !isDemo, canSave else { return }
+        do { try store.save(saved) } catch { errorMessage = "Couldn't save: \(error.localizedDescription)" }
+    }
+
+    // MARK: Rooms
+
+    func addRoom(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        saved.rooms.append(Room(name: name))
+        save()
+    }
+
+    func rename(_ room: Room, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = saved.rooms.firstIndex(where: { $0.id == room.id }) else { return }
+        saved.rooms[index].name = name
+        save()
+    }
+
+    func delete(_ room: Room) {
+        if measuring?.room.id == room.id { cancelMeasuring() }
+        saved.rooms.removeAll { $0.id == room.id }
+        saved.measurements.removeAll { $0.roomID == room.id }
+        save()
+    }
+
+    func measurements(of room: Room) -> [RoomMeasurement] {
+        saved.measurements.filter { $0.roomID == room.id }.sorted { $0.date < $1.date }
+    }
+
+    // MARK: Measuring
+
+    var isBusy: Bool { measuring != nil || recording != nil }
+
+    func measure(_ room: Room, speedTest: Bool) {
+        guard !isBusy, !isDemo else { return }
+        measuring = Measuring(room: room, stage: .signal)
+        measureTask = Task {
+            defer { measuring = nil }
+            do {
+                let result = try await runMeasurement(room, speedTest: speedTest)
+                guard saved.rooms.contains(where: { $0.id == room.id }) else { return }
+                saved.measurements.append(result)
+                save()
+            } catch is CancellationError {
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    func cancelMeasuring() { measureTask?.cancel() }
+
+    private struct NotConnected: LocalizedError {
+        var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then measure again." }
+    }
+
+    private func runMeasurement(_ room: Room, speedTest: Bool) async throws -> RoomMeasurement {
+        guard let interface = WifiReader.interfaceName, await WifiReader.sample() != nil else { throw NotConnected() }
+        let route = Route.current(interface: interface)
+        var result = RoomMeasurement(roomID: room.id, date: Date(), samples: [], otherRouteActive: route.otherRouteActive)
+
+        async let gateway = pingIfKnown(route.gateway, interface)
+        async let internet = pingIfKnown(NetworkTests.internetHost, interface)
+        for _ in 0..<15 {
+            if let sample = await WifiReader.sample() { result.samples.append(sample) }
+            try await Task.sleep(for: .seconds(1))
+        }
+        result.gatewayPing = try await gateway
+        result.internetPing = try await internet
+        guard !result.samples.isEmpty else { throw NotConnected() }
+
+        if route.gateway == nil { result.problems.append("Your router's address wasn't found, so delay to it wasn't tested.") }
+        if result.gatewayPing?.received == 0, (result.internetPing?.received ?? 0) > 0 {
+            // The router is clearly working, so total loss says nothing about Wi-Fi.
+            result.gatewayPing = nil
+            result.problems.append("Your router didn't answer pings although the internet did. Allow WiFi Monitor under System Settings > Privacy & Security > Local Network. If it's already allowed, your router ignores pings.")
+        }
+
+        if speedTest {
+            measuring?.stage = .speed
+            result.speed = try await NetworkTests.speed(interface: interface)
+            if result.speed == nil { result.problems.append("The speed test didn't finish.") }
+        }
+
+        // UniFi must see the same access point as the Mac for the match to be right.
+        await refreshConsole()
+        await learnAccessPoint(from: result, now: WifiReader.sample())
+
+        measuring?.stage = .scan
+        do { result.heard = try await WifiReader.scan() } catch {
+            result.problems.append("macOS refused to scan for nearby networks. Wait a minute, then measure again.")
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func pingIfKnown(_ host: String?, _ interface: String) async throws -> PingResult? {
+        guard let host else { return nil }
+        return try await NetworkTests.ping(host, interface: interface, count: 70)
+    }
+
+    private func learnAccessPoint(from result: RoomMeasurement, now: WifiSample?) {
+        guard let bssid = now?.bssid, result.samples.allSatisfy({ $0.bssid == bssid }),
+              let id = snapshot?.thisMacAccessPointID,
+              let ap = snapshot?.accessPoints.first(where: { $0.id == id }) else { return }
+        saved.learnedAccessPoints[bssid] = ap.name
+    }
+
+    // MARK: Recording
+
+    func startRecording(_ kind: Recording.Kind) {
+        guard !isBusy, !isDemo else { return }
+        guard let interface = WifiReader.interfaceName else {
+            errorMessage = "This Mac has no Wi-Fi interface."
+            return
+        }
+        let interval = kind == .walk ? 1.0 : 5.0
+        walkRoom = nil
+        recording = Recording(kind: kind, intervalSeconds: interval)
+        // Keeps the Mac from idling to sleep mid-recording. The display may still sleep.
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
+        recordTask = Task {
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            while !Task.isCancelled {
+                let began = Date()
+                // Read each time, because the router can change when Wi-Fi reconnects.
+                let gateway = Route.current(interface: interface).gateway
+                async let router = NetworkTests.probe(gateway, interface: interface)
+                async let internet = NetworkTests.probe(NetworkTests.internetHost, interface: interface)
+                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: walkRoom)
+                if Task.isCancelled { break }
+                recording?.points.append(point)
+                if let recording, recording.points.count % 60 == 0 { persist(recording) }
+                try? await Task.sleep(for: .seconds(max(0, interval - Date().timeIntervalSince(began))))
+            }
+        }
+    }
+
+    func stopRecording() {
+        recordTask?.cancel()
+        guard let finished = recording else { return }
+        recording = nil
+        guard finished.points.count > 1 else { return }
+        persist(finished)
+        recordings.insert(finished, at: 0)
+        refresh()
+    }
+
+    private func persist(_ recording: Recording) {
+        do { try store.save(recording) } catch { errorMessage = "Couldn't save the recording: \(error.localizedDescription)" }
+    }
+
+    func delete(_ recording: Recording) {
+        if !isDemo { try? store.delete(recording: recording.id) }
+        recordings.removeAll { $0.id == recording.id }
+        refresh()
+    }
+
+    // MARK: UniFi
+
+    func connect(address: String, key: String, trusting fingerprint: String? = nil) async {
+        guard !isDemo else { return }
+        let defaults = UserDefaults.standard
+        if let fingerprint { defaults.set(fingerprint, forKey: "consoleFingerprint") }
+        // A certificate approved for one console says nothing about another.
+        else if address != consoleAddress { defaults.removeObject(forKey: "consoleFingerprint") }
+        defaults.set(address, forKey: "consoleAddress")
+        if Keychain.read() != key { Keychain.save(key) }
+        console = .connecting
+        await refreshConsole()
+    }
+
+    func refreshConsole() async {
+        guard !isDemo, console != .off, let key = Keychain.read() else { return }
+        let transport = ConsoleTransport(trustedFingerprint: UserDefaults.standard.string(forKey: "consoleFingerprint"))
+        defer { transport.close() }
+        do {
+            let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
+            let new = try await UniFiClient(address: consoleAddress, apiKey: key, transport: transport).snapshot(localIP: localIP)
+            guard console != .off else { return } // Disconnected while waiting.
+            snapshot = new
+            console = .connected
+        } catch {
+            guard console != .off, !Task.isCancelled else { return }
+            snapshot = nil
+            console = (error as? UntrustedCertificate).map(Console.needsTrust) ?? .failed(error.localizedDescription)
+        }
+        refresh()
+    }
+
+    func disconnectConsole() {
+        guard !isDemo else { return }
+        Keychain.delete()
+        UserDefaults.standard.removeObject(forKey: "consoleAddress")
+        UserDefaults.standard.removeObject(forKey: "consoleFingerprint")
+        console = .off
+        snapshot = nil
+        refresh()
+    }
+}
