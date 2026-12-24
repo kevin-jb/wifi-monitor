@@ -362,7 +362,8 @@ final class AppModel {
             guard let key = Keychain.read() else { throw KeyUnreadable() }
             let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
             let new = try await UniFiClient(address: consoleAddress, apiKey: key, transport: transport).snapshot(localIP: localIP)
-            guard console != .off else { return } // Disconnected while waiting.
+            // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
+            guard console != .off, !Task.isCancelled else { return }
             snapshot = new
             console = .connected
         } catch {
