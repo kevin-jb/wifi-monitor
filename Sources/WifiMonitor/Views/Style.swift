@@ -54,16 +54,38 @@ func format(_ value: Double?, _ unit: String) -> String {
 struct Stat: View {
     var title: String
     var value: String
-    var help = ""
+    var help: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            InfoTitle(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .help(help)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A title with a small mark showing that resting the pointer here explains it.
+/// Add `.help` to the view that should respond.
+struct InfoTitle: View {
+    var title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.7)
+            InfoMark().imageScale(.small)
+        }
+    }
+}
+
+struct InfoMark: View {
+    var body: some View {
+        Image(systemName: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
     }
 }
 

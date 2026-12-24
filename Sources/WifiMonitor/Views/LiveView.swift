@@ -10,7 +10,7 @@ struct LiveView: View {
                 if let sample = model.live.last?.sample {
                     reading(sample)
                     Card {
-                        Text("Signal, last 3 minutes").font(.headline)
+                        InfoTitle("Signal, last 3 minutes").font(.headline).help(MeasureHelp.signalChart)
                         SignalChart(points: model.live, directory: model.directory).frame(height: 260)
                     }
                 } else {
@@ -31,16 +31,19 @@ struct LiveView: View {
                 Text("dBm").font(.title3).foregroundStyle(.secondary)
                 Label { Text("\(grade.rawValue) signal") } icon: { Image(systemName: grade.symbol).foregroundStyle(grade.color) }
                     .font(.title3)
+                InfoMark()
                 Spacer()
             }
+            .contentShape(Rectangle())
+            .help(MeasureHelp.signal)
             .accessibilityElement(children: .combine)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
-                Stat(title: "Network", value: sample.ssid ?? "Hidden by macOS")
-                Stat(title: "Access point", value: model.directory.label(sample.bssid))
-                Stat(title: "Band", value: [sample.band?.rawValue, sample.phyMode].compactMap { $0 }.joined(separator: ", "))
-                Stat(title: "Channel", value: sample.channel.map { "\($0)" + (sample.widthMHz.map { ", \($0) MHz wide" } ?? "") } ?? "–")
-                Stat(title: "Link speed", value: format(sample.txRateMbps, "Mbps"), help: "The radio's current rate. Real transfers reach about half of it.")
-                Stat(title: "Margin over noise", value: sample.snr.map { "\($0) dB" } ?? "–", help: "25 dB or more is comfortable.")
+                Stat(title: "Network", value: sample.ssid ?? "Hidden by macOS", help: MeasureHelp.network)
+                Stat(title: "Access point", value: model.directory.label(sample.bssid), help: MeasureHelp.accessPoint)
+                Stat(title: "Band", value: [sample.band?.rawValue, sample.phyMode].compactMap { $0 }.joined(separator: ", "), help: MeasureHelp.band)
+                Stat(title: "Channel", value: sample.channel.map { "\($0)" + (sample.widthMHz.map { ", \($0) MHz wide" } ?? "") } ?? "–", help: MeasureHelp.channel)
+                Stat(title: "Link speed", value: format(sample.txRateMbps, "Mbps"), help: MeasureHelp.linkSpeed)
+                Stat(title: "Margin over noise", value: sample.snr.map { "\($0) dB" } ?? "–", help: MeasureHelp.noiseMargin)
             }
         }
     }
