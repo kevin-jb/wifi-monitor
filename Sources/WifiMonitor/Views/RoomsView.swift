@@ -62,6 +62,8 @@ private struct RoomCard: View {
                     Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
                     Stat(title: "Lost packets", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
                 }
+                // The card only has room for problems. The details also say when it's fine.
+                if let roaming = RoomRoaming(room: summary, directory: model.directory), roaming != .fine { RoamingNotice(roaming: roaming) }
             } else {
                 Text("Not measured yet").foregroundStyle(.secondary)
             }
@@ -123,6 +125,7 @@ private struct RoomDetail: View {
                     }
                     if let summary {
                         latest(summary)
+                        accessPoints(summary)
                         history(model.measurements(of: room))
                         heard(summary)
                     } else {
@@ -164,6 +167,16 @@ private struct RoomDetail: View {
                 Notice(text: "Ethernet or a VPN was active, so the speed result isn't used for suggestions.", symbol: "exclamationmark.triangle")
             }
             ForEach(m.problems, id: \.self) { Notice(text: $0, symbol: "exclamationmark.triangle") }
+        }
+    }
+
+    @ViewBuilder private func accessPoints(_ summary: RoomSummary) -> some View {
+        if !summary.measurement.heard.isEmpty {
+            Card {
+                InfoTitle("Your access points here", help: MeasureHelp.accessPointScan).font(.headline)
+                if let roaming = RoomRoaming(room: summary, directory: model.directory) { RoamingNotice(roaming: roaming) }
+                AccessPointList(scan: AccessPointScan(date: summary.measurement.date, heard: summary.measurement.heard, link: summary.link))
+            }
         }
     }
 

@@ -233,4 +233,16 @@ final class StoreTests: XCTestCase {
         scan.heard = [HeardNetwork(ssid: nil, bssid: nil, rssi: -50, channel: 44, band: .ghz5)]
         XCTAssertEqual(scan.radios(directory: directory).count, 0)
     }
+
+    func testRoomRoaming() {
+        func roaming(_ heard: [HeardNetwork]) -> RoomRoaming? { RoomRoaming(room: summary(rssi: -74, heard: heard), directory: APDirectory(learned: [office: "Office"])) }
+        func ap(_ bssid: String?, _ rssi: Int, ssid: String? = "Home", band: Band = .ghz5) -> HeardNetwork {
+            HeardNetwork(ssid: ssid, bssid: bssid, rssi: rssi, channel: 157, band: band)
+        }
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50)]), .stronger(name: "Office", difference: 24))
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -68)]), .fine)
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50, band: .ghz2)]), .fine)
+        XCTAssertEqual(roaming([]), nil)
+        XCTAssertEqual(roaming([ap(nil, -50, ssid: nil)]), nil)
+    }
 }

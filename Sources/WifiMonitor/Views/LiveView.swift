@@ -37,45 +37,10 @@ struct LiveView: View {
                     .disabled(model.isBusy || !(model.location.granted || model.isDemo))
             }
             if let scan = model.accessPointScan {
-                results(scan)
+                AccessPointList(scan: scan)
             } else {
                 Text("Scan to see how strongly your Mac hears each access point from here.").foregroundStyle(.secondary)
             }
-        }
-    }
-
-    @ViewBuilder private func results(_ scan: AccessPointScan) -> some View {
-        let radios = scan.radios(directory: model.directory)
-        if radios.isEmpty {
-            Text("None of your access points were heard. Try again in a minute.").foregroundStyle(.secondary)
-        } else {
-            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 6) {
-                GridRow {
-                    Text("Access point")
-                    Text("Signal")
-                    Text("Band")
-                    Text("Channel")
-                    Text("")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                ForEach(radios) { radio in
-                    GridRow {
-                        Text(radio.name).fontWeight(radio.isInUse ? .semibold : .regular)
-                        Text("\(radio.rssi) dBm").foregroundStyle(Grade.signal(radio.rssi).textColor)
-                        Text(radio.band.rawValue)
-                        Text("\(radio.channel)")
-                        if radio.isInUse { Label("Your Mac was using this", systemImage: "laptopcomputer").foregroundStyle(.secondary) } else { Text("") }
-                    }
-                }
-                ForEach(scan.notHeard(snapshot: model.snapshot, directory: model.directory)) { ap in
-                    GridRow {
-                        Text(ap.name)
-                        Text(ap.online ? "Not heard here" : "Offline").gridCellColumns(4)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            }
-            .monospacedDigit()
         }
     }
 

@@ -1,5 +1,22 @@
 import Foundation
 
+public enum RoomRoaming: Equatable, Sendable {
+    /// This access point was at least 10 dB stronger than the one in use.
+    case stronger(name: String, difference: Int)
+    case fine
+
+    /// Nil if the room's scan can't tell, because it failed or macOS hid the names.
+    public init?(room: RoomSummary, directory: APDirectory) {
+        guard let ssid = room.link.ssid, room.link.bssid != nil, room.link.band != nil,
+              room.measurement.heard.contains(where: { $0.ssid == ssid && $0.bssid != nil }) else { return nil }
+        if let better = Diagnosis(rooms: [room], directory: directory).betterAccessPoint(for: room) {
+            self = .stronger(name: directory.label(better.bssid), difference: better.rssi - room.rssi)
+        } else {
+            self = .fine
+        }
+    }
+}
+
 /// One scan for the access points of the network this Mac is on.
 public struct AccessPointScan: Equatable, Sendable {
     /// One band of one access point.

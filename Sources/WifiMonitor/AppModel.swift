@@ -5,7 +5,7 @@ import WifiCore
 @MainActor @Observable
 final class AppModel {
     enum Stage: String {
-        case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Listening for nearby networks"
+        case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Scanning for access points"
     }
     struct Measuring: Equatable { var room: Room; var stage: Stage }
 

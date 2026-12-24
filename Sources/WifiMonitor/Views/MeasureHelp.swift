@@ -10,7 +10,7 @@ enum MeasureHelp {
     static let channel = "The slice of the band in use. Access points on overlapping channels, yours or a neighbour's, have to take turns. A wider channel is faster but overlaps more of them."
     static let linkSpeed = "The rate your Mac's radio is currently sending at. It falls as signal weakens. Real transfers reach about half of it."
 
-    static let accessPointScan = "How strongly your Mac hears each of your access points from where you are, one row per band. If another one on the same band is at least 10 dB stronger than the one in use, your Mac is holding on to the wrong one. Scanning takes a few seconds and can briefly interrupt calls."
+    static let accessPointScan = "How strongly your Mac hears each of your access points from where you are, one row per band. If another one on the same band is at least 10 dB stronger than the one in use, your Mac is holding on to the wrong one. Macs only start looking for a better one at about -75 dBm. Scanning takes a few seconds and can briefly interrupt calls."
 
     // Tests
     static let score = "Out of 100: 80 or more is good, below 60 is poor. Combines signal, stability to the router, and download speed compared with your best room."
