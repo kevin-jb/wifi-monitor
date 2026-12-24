@@ -39,45 +39,52 @@ public struct RecordingEvent: Identifiable, Equatable, Sendable {
 }
 
 /// An unbroken stretch of a walk spent in one room.
-public struct RoomVisit: Equatable, Sendable {
+public struct RoomVisit: Identifiable, Equatable, Sendable {
+    public struct Switch: Equatable, Sendable {
+        /// Seconds since entering the room.
+        public var after: TimeInterval
+        public var roam: RecordingEvent.Roam
+    }
+
     public var roomID: UUID
     public var start: Date
     public var end: Date
-}
-
-/// All of a walk's readings in one room, however often it was entered.
-public struct RoomSignal: Identifiable, Equatable, Sendable {
-    public var roomID: UUID
-    /// Nil if Wi-Fi was never connected there.
+    /// Nil if Wi-Fi was never connected during the visit.
     public var typical: Int?
     public var weakest: Int?
-    /// In the order used.
-    public var bssids: [String]
+    /// The access point in use at the end.
+    public var lastBSSID: String?
+    /// Moves to another access point, not between bands of the same one.
+    public var switches: [Switch]
+    public var scan: RoomScan?
 
-    public var id: UUID { roomID }
+    public var id: Date { start }
 }
 
 public enum RecordingAnalysis {
-    public static func visits(in recording: Recording) -> [RoomVisit] {
-        var visits: [RoomVisit] = [], previous: UUID?
+    /// `events` are the recording's own, from `events(in:directory:)`.
+    public static func visits(in recording: Recording, events: [RecordingEvent]) -> [RoomVisit] {
+        var stretches: [(room: UUID, points: [RecordingPoint], end: Date)] = []
+        var previous: UUID?
         for point in recording.points {
             // A visit lasts until the next room is chosen.
-            if let previous, !visits.isEmpty, previous == visits[visits.count - 1].roomID { visits[visits.count - 1].end = point.date }
-            if let room = point.roomID, room != previous { visits.append(RoomVisit(roomID: room, start: point.date, end: point.date)) }
+            if previous != nil { stretches[stretches.count - 1].end = point.date }
+            if let room = point.roomID {
+                if room == previous { stretches[stretches.count - 1].points.append(point) } else { stretches.append((room, [point], point.date)) }
+            }
             previous = point.roomID
         }
-        return visits
-    }
-
-    /// In the order first visited.
-    public static func roomSignals(in recording: Recording) -> [RoomSignal] {
-        let samples = Dictionary(grouping: recording.points.filter { $0.roomID != nil }, by: { $0.roomID! })
-            .mapValues { $0.compactMap(\.sample) }
-        var seen: Set<UUID> = []
-        return recording.points.compactMap(\.roomID).filter { seen.insert($0).inserted }.map { room in
-            let here = samples[room] ?? []
-            return RoomSignal(roomID: room, typical: Stats.median(here.map(\.rssi)), weakest: here.map(\.rssi).min(),
-                              bssids: here.compactMap(\.bssid).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
+        return stretches.map { room, points, end in
+            let start = points[0].date, last = points[points.count - 1].date
+            let samples = points.compactMap(\.sample)
+            return RoomVisit(
+                roomID: room, start: start, end: end,
+                typical: Stats.median(samples.map(\.rssi)), weakest: samples.map(\.rssi).min(), lastBSSID: samples.last?.bssid,
+                switches: events.compactMap { event in
+                    guard case .roam(let roam) = event.kind, roam.betweenAccessPoints, (start...last).contains(event.end) else { return nil }
+                    return .init(after: event.end.timeIntervalSince(start), roam: roam)
+                },
+                scan: recording.scans?.last { $0.roomID == room && (start...end).contains($0.date) })
         }
     }
 

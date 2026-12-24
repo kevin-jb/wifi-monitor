@@ -118,6 +118,18 @@ final class DiagnosisTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(RoomSummary.score(rssi: -45, ping: ping(lost: 5), down: 400, bestDown: 400), 55)
     }
+
+    func testRoomRoaming() {
+        func roaming(_ heard: [HeardNetwork]) -> RoomRoaming? { RoomRoaming(room: summary(rssi: -74, heard: heard), directory: APDirectory(learned: [office: "Office"])) }
+        func ap(_ bssid: String?, _ rssi: Int, ssid: String? = "Home", band: Band = .ghz5) -> HeardNetwork {
+            HeardNetwork(ssid: ssid, bssid: bssid, rssi: rssi, channel: 157, band: band)
+        }
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50)]), .stronger(name: "Office", difference: 24))
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -68)]), .fine)
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50, band: .ghz2)]), .fine)
+        XCTAssertEqual(roaming([]), nil)
+        XCTAssertEqual(roaming([ap(nil, -50, ssid: nil)]), nil)
+    }
 }
 
 final class RecordingTests: XCTestCase {
@@ -182,25 +194,34 @@ final class StoreTests: XCTestCase {
         XCTAssertThrowsError(try store.load())
     }
 
-    func testWalkIsSplitByRoom() {
+    func testWalkIsSplitByRoom() throws {
         let kitchen = UUID(), bedroom = UUID(), start = Date(timeIntervalSince1970: 0)
         func at(_ second: Double) -> Date { start.addingTimeInterval(second) }
+        func link(_ rssi: Int, _ bssid: String, _ second: Double) -> WifiSample {
+            WifiSample(date: at(second), ssid: "Home", bssid: bssid, rssi: rssi, channel: 44, band: .ghz5)
+        }
         let steps: [(room: UUID?, rssi: Int?, bssid: String)] = [
-            (nil, -40, hall), (kitchen, -50, hall), (kitchen, -60, hall), (bedroom, -70, hall), (bedroom, -52, office),
-            (nil, -45, office), (kitchen, -55, office), (kitchen, nil, office),
+            (nil, -40, hall), (kitchen, -50, hall), (kitchen, -60, hall), (bedroom, -70, hall), (bedroom, -72, hall), (bedroom, -52, office),
+            (nil, -45, office), (kitchen, -55, hall), (kitchen, nil, hall),
         ]
-        let walk = Recording(kind: .walk, intervalSeconds: 1, points: steps.enumerated().map { i, step in
-            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { WifiSample(date: at(Double(i)), bssid: step.bssid, rssi: $0) }, roomID: step.room)
+        var walk = Recording(kind: .walk, intervalSeconds: 1, points: steps.enumerated().map { i, step in
+            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { link($0, step.bssid, Double(i)) }, roomID: step.room)
         })
-        XCTAssertEqual(RecordingAnalysis.visits(in: walk), [
-            RoomVisit(roomID: kitchen, start: at(1), end: at(3)),
-            RoomVisit(roomID: bedroom, start: at(3), end: at(5)),
-            RoomVisit(roomID: kitchen, start: at(6), end: at(7)),
-        ])
-        XCTAssertEqual(RecordingAnalysis.roomSignals(in: walk), [
-            RoomSignal(roomID: kitchen, typical: -55, weakest: -60, bssids: [hall, office]),
-            RoomSignal(roomID: bedroom, typical: -61, weakest: -70, bssids: [hall, office]),
-        ])
+        walk.scans = [RoomScan(date: at(4), roomID: bedroom, link: link(-72, hall, 4), heard: [])]
+        let visits = RecordingAnalysis.visits(in: walk, events: RecordingAnalysis.events(in: walk))
+        XCTAssertEqual(visits.map(\.roomID), [kitchen, bedroom, kitchen])
+        XCTAssertEqual(visits.map(\.start), [at(1), at(3), at(7)])
+        XCTAssertEqual(visits.map(\.end), [at(3), at(6), at(8)])
+        XCTAssertEqual(visits.map(\.typical), [-55, -70, -55])
+        XCTAssertEqual(visits.map(\.weakest), [-60, -72, -55])
+        XCTAssertEqual(visits.map(\.lastBSSID), [hall, office, hall])
+        XCTAssertEqual(visits.map { $0.switches.map(\.after) }, [[], [2], [0]])
+        XCTAssertEqual(visits.map { $0.scan != nil }, [false, true, false])
+
+        // Recordings from before scans existed must still open.
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(walk)) as! [String: Any]
+        let old = try JSONSerialization.data(withJSONObject: encoded.filter { $0.key != "scans" })
+        XCTAssertEqual(try JSONDecoder().decode(Recording.self, from: old).scans, nil)
     }
 
     func testScanListsOwnAccessPointsOnly() {
@@ -232,17 +253,5 @@ final class StoreTests: XCTestCase {
         scan.link.bssid = nil
         scan.heard = [HeardNetwork(ssid: nil, bssid: nil, rssi: -50, channel: 44, band: .ghz5)]
         XCTAssertEqual(scan.radios(directory: directory).count, 0)
-    }
-
-    func testRoomRoaming() {
-        func roaming(_ heard: [HeardNetwork]) -> RoomRoaming? { RoomRoaming(room: summary(rssi: -74, heard: heard), directory: APDirectory(learned: [office: "Office"])) }
-        func ap(_ bssid: String?, _ rssi: Int, ssid: String? = "Home", band: Band = .ghz5) -> HeardNetwork {
-            HeardNetwork(ssid: ssid, bssid: bssid, rssi: rssi, channel: 157, band: band)
-        }
-        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50)]), .stronger(name: "Office", difference: 24))
-        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -68)]), .fine)
-        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50, band: .ghz2)]), .fine)
-        XCTAssertEqual(roaming([]), nil)
-        XCTAssertEqual(roaming([ap(nil, -50, ssid: nil)]), nil)
     }
 }

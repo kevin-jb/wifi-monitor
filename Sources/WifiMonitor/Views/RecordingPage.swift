@@ -15,7 +15,7 @@ struct RecordingPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
                     Text(kind == .walk
-                         ? "Press Start, then walk slowly through the house with your Mac open. Click a room's name as you enter it, so the results show each room."
+                         ? "Press Start, then carry your open Mac from room to room. Click a room's name as you enter it and stay until the app says to move on, about 40 seconds."
                          : "Leave this running while you work, or overnight with the lid open. It notes every drop and whether Wi-Fi or your internet service caused it.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
@@ -53,6 +53,7 @@ struct RecordingPage: View {
                         .toggleStyle(.button).controlSize(.large)
                     }
                 }
+                if let active { WalkStatus(recording: active) }
             }
             .disabled(model.isDemo)
         }
@@ -75,11 +76,8 @@ private struct RecordingDetail: View {
 
     var body: some View {
         let rooms = Dictionary(uniqueKeysWithValues: model.saved.rooms.map { ($0.id, $0.name) })
-        let visits = RecordingAnalysis.visits(in: recording).compactMap { visit in
-            rooms[visit.roomID].map { SignalChart.Visit(room: $0, start: visit.start, end: visit.end) }
-        }
-        let signals = RecordingAnalysis.roomSignals(in: recording).filter { rooms[$0.roomID] != nil }
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
+        let visits = RecordingAnalysis.visits(in: recording, events: events).filter { rooms[$0.roomID] != nil }
         let delays = recording.points.compactMap(\.gateway.ms)
         let weakest = recording.points.compactMap { $0.sample?.rssi }.min()
         let duration = Duration.seconds(recording.duration)
@@ -91,27 +89,15 @@ private struct RecordingDetail: View {
                 Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
             }
             InfoTitle("Signal", help: MeasureHelp.signalChart).font(.headline)
-            SignalChart(points: recording.points, events: events, visits: visits, directory: model.directory).frame(height: 260)
+            SignalChart(points: recording.points, events: events, visits: visits.map { .init(room: rooms[$0.roomID] ?? "", start: $0.start, end: $0.end) }, directory: model.directory).frame(height: 260)
         }
-        if !signals.isEmpty {
+        if !visits.isEmpty {
             Card {
                 InfoTitle("Room by room", help: MeasureHelp.roomByRoom).font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 6) {
-                    GridRow {
-                        Text("Room")
-                        Text("Typical signal")
-                        Text("Weakest")
-                        Text("Access point")
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    ForEach(signals) { signal in
-                        GridRow {
-                            Text(rooms[signal.roomID] ?? "")
-                            reading(signal.typical)
-                            reading(signal.weakest)
-                            Text(accessPoints(signal)).foregroundStyle(.secondary)
-                        }
-                    }
+                ForEach(visits) { visit in
+                    if visit.id != visits.first?.id { Divider() }
+                    // The last visit of a running walk may still get its scan.
+                    VisitRow(name: rooms[visit.roomID] ?? "", visit: visit, isOngoing: model.recording?.id == recording.id && visit.id == visits.last?.id)
                 }
             }
         }
@@ -130,15 +116,6 @@ private struct RecordingDetail: View {
             }
             if events.count > 100 { Notice(text: "Showing the latest 100 of \(events.count).") }
         }
-    }
-
-    private func reading(_ rssi: Int?) -> some View {
-        Text(rssi.map { "\($0) dBm" } ?? "No Wi-Fi").monospacedDigit().foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
-    }
-
-    /// One access point can have several BSSIDs, so repeated names are dropped.
-    private func accessPoints(_ signal: RoomSignal) -> String {
-        signal.bssids.map(model.directory.label).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", then ")
     }
 
     private func isTrouble(_ event: RecordingEvent) -> Bool {
@@ -168,5 +145,94 @@ private struct RecordingDetail: View {
             return "Switched from \(model.directory.label(roam.from)) to \(model.directory.label(roam.to)), \(roam.rssiBefore) to \(roam.rssiAfter) dBm"
                 + (roam.wasLate ? ", later than it should" : "") + (roam.lostProbes >= 2 ? ", with a short interruption" : "")
         }
+    }
+}
+
+/// Tells you whether to stay in the room or move on.
+private struct WalkStatus: View {
+    @Environment(AppModel.self) private var model
+    var recording: Recording
+
+    var body: some View {
+        let events = RecordingAnalysis.events(in: recording, directory: model.directory)
+        VStack(alignment: .leading, spacing: 6) {
+            switch model.walkScan {
+            case nil: Label("Click the room you're in.", systemImage: "hand.point.up.left")
+            case .waiting(let seconds): Label("Stay here. Scanning for access points in \(seconds) s.", systemImage: "timer")
+            case .scanning: Label("Stay here. Scanning for access points…", systemImage: "dot.radiowaves.left.and.right")
+            case .done: Label { Text("Scan done. Move on when you're ready.") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.statusGood) }
+            case .failed: Label { Text("The scan didn't work. Move on, or come back later to try again.") } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.statusWarning) }
+            }
+            if model.walkScan != nil, let visit = RecordingAnalysis.visits(in: recording, events: events).last, visit.roomID == model.walkRoom {
+                SwitchList(visit: visit)
+            }
+        }
+        .monospacedDigit()
+    }
+}
+
+private struct VisitRow: View {
+    @Environment(AppModel.self) private var model
+    var name: String
+    var visit: RoomVisit
+    var isOngoing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(name).font(.body.weight(.semibold))
+                Text("\(format(visit.end.timeIntervalSince(visit.start).rounded(), "s"))").foregroundStyle(.secondary)
+                Spacer()
+                reading("Typical", visit.typical)
+                reading("Weakest", visit.weakest)
+            }
+            SwitchList(visit: visit)
+            if let scan = visit.scan {
+                if let roaming = RoomRoaming(link: scan.link, heard: scan.heard, directory: model.directory) {
+                    RoamingNotice(roaming: roaming)
+                    DisclosureGroup("All your access points heard here") {
+                        AccessPointList(scan: AccessPointScan(date: scan.date, heard: scan.heard, link: scan.link)).padding(.top, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.callout)
+                } else {
+                    Notice(text: "The scan couldn't tell whether this was the right access point.", symbol: "questionmark.circle")
+                }
+            } else if !isOngoing {
+                Notice(text: "No scan. Stay about 40 seconds to check for a better access point.", symbol: "questionmark.circle")
+            }
+        }
+        .monospacedDigit()
+    }
+
+    private func reading(_ title: String, _ rssi: Int?) -> some View {
+        HStack(spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            Text(rssi.map { "\($0) dBm" } ?? "No Wi-Fi").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
+        }
+    }
+}
+
+/// When your Mac changed access point during a visit, if it did.
+private struct SwitchList: View {
+    @Environment(AppModel.self) private var model
+    var visit: RoomVisit
+
+    var body: some View {
+        if visit.switches.isEmpty {
+            if let bssid = visit.lastBSSID {
+                Label("Stayed on \(model.directory.label(bssid))", systemImage: "wifi").font(.callout).foregroundStyle(.secondary)
+            }
+        } else {
+            ForEach(Array(visit.switches.enumerated()), id: \.offset) { _, item in
+                Label("Switched from \(model.directory.label(item.roam.from)) to \(model.directory.label(item.roam.to)) \(when(item.after)), \(item.roam.rssiBefore) to \(item.roam.rssiAfter) dBm",
+                      systemImage: "arrow.left.arrow.right")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func when(_ seconds: TimeInterval) -> String {
+        seconds < 1 ? "on entering" : "after \(Int(seconds.rounded())) s"
     }
 }

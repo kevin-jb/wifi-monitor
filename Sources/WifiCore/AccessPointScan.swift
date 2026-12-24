@@ -5,15 +5,19 @@ public enum RoomRoaming: Equatable, Sendable {
     case stronger(name: String, difference: Int)
     case fine
 
-    /// Nil if the room's scan can't tell, because it failed or macOS hid the names.
-    public init?(room: RoomSummary, directory: APDirectory) {
-        guard let ssid = room.link.ssid, room.link.bssid != nil, room.link.band != nil,
-              room.measurement.heard.contains(where: { $0.ssid == ssid && $0.bssid != nil }) else { return nil }
-        if let better = Diagnosis(rooms: [room], directory: directory).betterAccessPoint(for: room) {
-            self = .stronger(name: directory.label(better.bssid), difference: better.rssi - room.rssi)
+    /// Nil if the scan can't tell, because it failed or macOS hid the names.
+    public init?(link: WifiSample, heard: [HeardNetwork], directory: APDirectory) {
+        guard let ssid = link.ssid, link.bssid != nil, link.band != nil,
+              heard.contains(where: { $0.ssid == ssid && $0.bssid != nil }) else { return nil }
+        if let better = Diagnosis.betterAccessPoint(than: link, heard: heard, directory: directory) {
+            self = .stronger(name: directory.label(better.bssid), difference: better.rssi - link.rssi)
         } else {
             self = .fine
         }
+    }
+
+    public init?(room: RoomSummary, directory: APDirectory) {
+        self.init(link: room.typicalLink, heard: room.measurement.heard, directory: directory)
     }
 }
 

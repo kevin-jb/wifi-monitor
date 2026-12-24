@@ -25,6 +25,13 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
     public var grade: Grade { Grade(score: score) }
     public var snr: Int? { noise.map { rssi - $0 } }
 
+    /// The link with the room's typical signal in place of a single reading.
+    var typicalLink: WifiSample {
+        var link = link
+        link.rssi = rssi
+        return link
+    }
+
     /// Nil if the measurement has no Wi-Fi readings.
     public init?(room: Room, measurement: RoomMeasurement, bestDownMbps: Double?) {
         let samples = measurement.samples

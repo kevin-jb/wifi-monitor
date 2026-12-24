@@ -85,7 +85,13 @@ struct SignalChart: View {
                     }
             }
             ForEach(roams) { event in
-                RuleMark(x: .value("Time", event.end)).foregroundStyle(.quaternary).lineStyle(.init(lineWidth: 1))
+                RuleMark(x: .value("Time", event.end)).foregroundStyle(Color.primary.opacity(0.45)).lineStyle(.init(lineWidth: 1))
+                    .annotation(position: .trailing, alignment: .bottom, overflowResolution: .init(x: .fit(to: .chart))) {
+                        // More labels than this would cover the line.
+                        if roams.count <= 8, case .roam(let roam) = event.kind {
+                            Text("→ \(directory.label(roam.to))").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 3)
+                        }
+                    }
             }
             ForEach(dots) { dot in
                 LineMark(x: .value("Time", dot.date), y: .value("Signal", dot.rssi), series: .value("Run", dot.run))

@@ -15,6 +15,11 @@ final class AppModel {
         case failed(String)
     }
 
+    /// Progress of the scan made once per room visit.
+    enum WalkScan: Equatable { case waiting(seconds: Int), scanning, done, failed }
+    /// Long enough for the Mac to settle on an access point after entering a room.
+    private static let walkScanDelay = 30.0
+
     let isDemo: Bool
     let location = LocationPermission()
 
@@ -35,6 +40,7 @@ final class AppModel {
     private(set) var measuring: Measuring?
     private(set) var recording: Recording?
     var walkRoom: UUID?
+    private(set) var walkScan: WalkScan?
     var errorMessage: String?
 
     private(set) var console: Console = .off
@@ -248,18 +254,59 @@ final class AppModel {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
         recordTask = Task {
             defer { ProcessInfo.processInfo.endActivity(activity) }
+            var visit: (room: UUID, since: Date, scanned: Bool)?
             while !Task.isCancelled {
                 let began = Date()
+                let room = kind == .walk ? walkRoom : nil
+                if room != visit?.room { visit = room.map { ($0, began, false) } }
+                // A scan takes the radio off its channel, so lost replies would mean nothing.
+                let isQuiet = isScanning
                 // Read each time, because the router can change when Wi-Fi reconnects.
                 let gateway = Route.current(interface: interface).gateway
-                async let router = NetworkTests.probe(gateway, interface: interface)
-                async let internet = NetworkTests.probe(NetworkTests.internetHost, interface: interface)
-                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: kind == .walk ? walkRoom : nil)
+                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(gateway, interface: interface)
+                async let internet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.internetHost, interface: interface)
+                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room)
                 if Task.isCancelled { break }
                 recording?.points.append(point)
+                if let current = visit, current.room == walkRoom {
+                    let left = Self.walkScanDelay - Date().timeIntervalSince(current.since)
+                    if !current.scanned {
+                        if left > 0 {
+                            walkScan = .waiting(seconds: Int(left.rounded(.up)))
+                        } else if !isScanning {
+                            visit?.scanned = true
+                            scanDuringWalk(in: current.room)
+                        }
+                    }
+                } else {
+                    walkScan = nil
+                }
                 if let recording, recording.points.count % 60 == 0 { persist(recording) }
                 try? await Task.sleep(for: .seconds(max(0, interval - Date().timeIntervalSince(began))))
             }
+        }
+    }
+
+    private func scanDuringWalk(in room: UUID) {
+        guard let id = recording?.id, var link = recording?.points.last?.sample else {
+            walkScan = .failed
+            return
+        }
+        // Single readings jump around, so judge by the last few.
+        let recent = recording?.points.suffix(5).compactMap(\.sample).filter { $0.bssid == link.bssid }.map(\.rssi) ?? []
+        link.rssi = Stats.median(recent) ?? link.rssi
+        let date = Date()
+        walkScan = .scanning
+        isScanning = true
+        Task {
+            defer { isScanning = false }
+            let heard = (try? await WifiReader.scan()) ?? []
+            // If you've moved on, the result no longer describes the room.
+            guard recording?.id == id, walkRoom == room else { return }
+            // Read first: reading `recording` while assigning into it crashes.
+            let earlier = recording?.scans ?? []
+            recording?.scans = earlier + [RoomScan(date: date, roomID: room, link: link, heard: heard)]
+            walkScan = heard.isEmpty ? .failed : .done
         }
     }
 
@@ -268,6 +315,7 @@ final class AppModel {
         guard let finished = recording else { return }
         recording = nil
         walkRoom = nil
+        walkScan = nil
         guard finished.points.count > 1 else { return }
         persist(finished)
         recordings.insert(finished, at: 0)
