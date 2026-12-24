@@ -26,6 +26,9 @@ final class AppModel {
 
     /// The last few minutes of readings. A nil sample means not connected.
     private(set) var live: [RecordingPoint] = []
+    /// Every access point in `live` since launch, in the order first used. Outlasts the
+    /// readings, so that a chart colour stays with its access point.
+    private(set) var liveBSSIDs: [String] = []
     private(set) var measuring: Measuring?
     private(set) var recording: Recording?
     var walkRoom: UUID?
@@ -51,10 +54,10 @@ final class AppModel {
             recordings = [DemoData.walk(rooms: saved.rooms)]
             snapshot = DemoData.snapshot
             console = .connected
-            live = recordings[0].points.enumerated().map { index, point in
+            for (index, point) in recordings[0].points.enumerated() {
                 var point = point
                 point.date = Date().addingTimeInterval(Double(index - 90))
-                return point
+                addLive(point)
             }
         } else {
             do { saved = try store.load() } catch {
@@ -74,11 +77,16 @@ final class AppModel {
             Task { await connect(address: consoleAddress, key: key) }
         }
         while !Task.isCancelled {
-            live.append(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
-            live.removeFirst(max(0, live.count - 180))
+            addLive(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
             try? await Task.sleep(for: .seconds(1))
         }
         started = false
+    }
+
+    private func addLive(_ point: RecordingPoint) {
+        live.append(point)
+        live.removeFirst(max(0, live.count - 180))
+        if let bssid = point.sample?.bssid, !liveBSSIDs.contains(bssid) { liveBSSIDs.append(bssid) }
     }
 
     private func refresh() {

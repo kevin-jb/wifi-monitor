@@ -11,7 +11,7 @@ struct LiveView: View {
                     reading(sample)
                     Card {
                         InfoTitle("Signal, last 3 minutes", help: MeasureHelp.signalChart).font(.headline)
-                        SignalChart(points: model.live, directory: model.directory).frame(height: 260)
+                        SignalChart(points: model.live, knownBSSIDs: model.liveBSSIDs, directory: model.directory).frame(height: 260)
                     }
                 } else {
                     ContentUnavailableView("Not connected to Wi-Fi", systemImage: "wifi.slash",
@@ -28,6 +28,7 @@ struct LiveView: View {
         return Card {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("\(sample.rssi)").font(.system(size: 56, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
+                    .foregroundStyle(grade.textColor)
                 Text("dBm").font(.title3).foregroundStyle(.secondary)
                 Label { Text("\(grade.rawValue) signal") } icon: { Image(systemName: grade.symbol).foregroundStyle(grade.color) }
                     .font(.title3)

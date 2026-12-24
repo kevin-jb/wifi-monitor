@@ -7,7 +7,7 @@ import WifiCore
 typealias ViewState = SwiftUI.State
 
 extension Color {
-    private init(light: UInt32, dark: UInt32) {
+    fileprivate init(light: UInt32, dark: UInt32) {
         self.init(nsColor: NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
@@ -27,6 +27,14 @@ extension Color {
 extension Grade {
     var color: Color {
         switch self { case .good: .statusGood; case .fair: .statusWarning; case .poor: .statusCritical }
+    }
+    /// Dark enough on light backgrounds, and light enough on dark ones, to read as text.
+    var textColor: Color {
+        switch self {
+        case .good: Color(light: 0x0A7D1C, dark: 0x3CCB53)
+        case .fair: Color(light: 0x8F6000, dark: 0xFBB315)
+        case .poor: Color(light: 0xC42B2C, dark: 0xFF6B6B)
+        }
     }
     var symbol: String {
         switch self { case .good: "checkmark.circle.fill"; case .fair: "exclamationmark.circle.fill"; case .poor: "xmark.octagon.fill" }
@@ -55,11 +63,14 @@ struct Stat: View {
     var title: String
     var value: String
     var help: String
+    /// Colours the value.
+    var grade: Grade?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             InfoTitle(title, help: help).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(grade?.textColor ?? .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

@@ -67,11 +67,12 @@ private struct RecordingDetail: View {
     var body: some View {
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
         let delays = recording.points.compactMap(\.gateway.ms)
+        let weakest = recording.points.compactMap { $0.sample?.rssi }.min()
         let duration = Duration.seconds(recording.duration)
         Card {
             HStack {
                 Stat(title: "Length", value: duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)), help: MeasureHelp.length)
-                Stat(title: "Weakest signal", value: recording.points.compactMap { $0.sample?.rssi }.min().map { "\($0) dBm" } ?? "–", help: MeasureHelp.weakestSignal)
+                Stat(title: "Weakest signal", value: weakest.map { "\($0) dBm" } ?? "–", help: MeasureHelp.weakestSignal, grade: weakest.map(Grade.signal))
                 Stat(title: "Typical router delay", value: format(Stats.median(delays), "ms"), help: MeasureHelp.routerDelay)
                 Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
             }

@@ -5,7 +5,10 @@ public enum Grade: String, Codable, Sendable {
 
     public init(score: Int) { self = score >= 80 ? .good : score >= 60 ? .fair : .poor }
 
-    public static func signal(_ rssi: Int) -> Grade { rssi >= -65 ? .good : rssi >= -72 ? .fair : .poor }
+    /// The weakest signal, in dBm, that still counts as good or fair.
+    public static let goodSignal = -65, fairSignal = -72
+
+    public static func signal(_ rssi: Int) -> Grade { rssi >= goodSignal ? .good : rssi >= fairSignal ? .fair : .poor }
 }
 
 /// One room's measurement reduced to the numbers people compare.

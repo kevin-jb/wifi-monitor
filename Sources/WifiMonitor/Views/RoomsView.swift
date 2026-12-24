@@ -57,7 +57,7 @@ private struct RoomCard: View {
             if let summary {
                 let m = summary.measurement
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal)
+                    Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
                     Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"), help: MeasureHelp.download)
                     Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
                     Stat(title: "Lost packets", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
@@ -147,7 +147,7 @@ private struct RoomDetail: View {
         return Card {
             Text("Latest, \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
-                Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal)
+                Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
                 Stat(title: "Margin over noise", value: summary.snr.map { "\($0) dB" } ?? "–", help: MeasureHelp.noiseMargin)
                 Stat(title: "Access point", value: model.directory.label(summary.link.bssid), help: MeasureHelp.accessPoint)
                 Stat(title: "Band", value: summary.link.band?.rawValue ?? "–", help: MeasureHelp.band)
@@ -173,7 +173,10 @@ private struct RoomDetail: View {
                 Text("Every measurement").font(.headline)
                 Table(all.reversed()) {
                     TableColumn("When") { Text($0.date, format: .dateTime.month().day().hour().minute()) }
-                    TableColumn("Signal") { m in Text(Stats.median(m.samples.map(\.rssi)).map { "\($0) dBm" } ?? "–").help(MeasureHelp.signal) }
+                    TableColumn("Signal") { m in
+                        let rssi = Stats.median(m.samples.map(\.rssi))
+                        Text(rssi.map { "\($0) dBm" } ?? "–").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .primary).help(MeasureHelp.signal)
+                    }
                     TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")).help(MeasureHelp.routerDelay) }
                     TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")).help(MeasureHelp.routerLoss) }
                     TableColumn("Down") { Text(format($0.speed?.downMbps, "Mbps")).help(MeasureHelp.download) }
@@ -195,7 +198,7 @@ private struct RoomDetail: View {
                         GridRow {
                             Text(network.ssid ?? "Hidden network").fontWeight(network.ssid == summary.link.ssid ? .semibold : .regular)
                             Text(model.directory.name(network.bssid) ?? "").foregroundStyle(.secondary)
-                            Text("\(network.rssi) dBm").monospacedDigit()
+                            Text("\(network.rssi) dBm").monospacedDigit().foregroundStyle(Grade.signal(network.rssi).textColor)
                             Text("\(network.band.rawValue), channel \(network.channel)").foregroundStyle(.secondary)
                         }
                     }
