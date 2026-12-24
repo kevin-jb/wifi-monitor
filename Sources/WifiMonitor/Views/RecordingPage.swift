@@ -88,7 +88,7 @@ private struct RecordingDetail: View {
         Card {
             HStack {
                 Stat(title: "Length", value: duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)), help: MeasureHelp.length)
-                Stat(title: "Weakest signal", value: weakest.map { "\($0) dBm" } ?? "–", help: MeasureHelp.weakestSignal, grade: weakest.map(Grade.signal))
+                Stat(title: "Weakest signal", value: weakest.map { $0.dBm } ?? "–", help: MeasureHelp.weakestSignal, grade: weakest.map(Grade.signal))
                 Stat(title: "Typical router delay", value: format(Stats.median(delays), "ms"), help: MeasureHelp.routerDelay)
                 Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
             }
@@ -141,12 +141,12 @@ private struct RecordingDetail: View {
         let length = format(event.duration, "s")
         switch event.kind {
         case .disconnected: return "Wi-Fi disconnected for about \(length)"
-        case .routerUnreachable: return "Router stopped answering for about \(length)" + (event.rssi.map { " at \($0) dBm" } ?? "")
+        case .routerUnreachable: return "Router stopped answering for about \(length)" + (event.rssi.map { " at \($0.dBm)" } ?? "")
         case .internetDown: return "Internet down for about \(length) while Wi-Fi worked"
         case .unexplainedOutage: return "Connection lost for about \(length), cause unknown"
         case .roam(let roam):
-            guard roam.betweenAccessPoints else { return "Changed band on \(model.directory.label(roam.to)), \(roam.rssiBefore) to \(roam.rssiAfter) dBm" }
-            return "Switched from \(model.directory.label(roam.from)) to \(model.directory.label(roam.to)), \(roam.rssiBefore) to \(roam.rssiAfter) dBm"
+            guard roam.betweenAccessPoints else { return "Changed band on \(model.directory.label(roam.to)), \(roam.rssiBefore.signed) to \(roam.rssiAfter.dBm)" }
+            return "Switched from \(model.directory.label(roam.from)) to \(model.directory.label(roam.to)), \(roam.rssiBefore.signed) to \(roam.rssiAfter.dBm)"
                 + (roam.wasLate ? ", later than it should" : "") + (roam.lostProbes >= 2 ? ", with a short interruption" : "")
         }
     }
@@ -159,7 +159,7 @@ private struct WalkStatus: View {
 
     var body: some View {
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             switch model.walkScan {
             case nil: Label("Click the room you're in.", systemImage: "hand.point.up.left")
             case .waiting(let seconds): Label("Stay here. Scanning for access points in \(seconds) s.", systemImage: "timer")
@@ -182,7 +182,7 @@ private struct VisitRow: View {
     var isOngoing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text(name).font(.body.weight(.semibold))
                 Text("\(format(visit.end.timeIntervalSince(visit.start).rounded(), "s"))").foregroundStyle(.secondary)
@@ -212,7 +212,7 @@ private struct VisitRow: View {
     private func reading(_ title: String, _ rssi: Int?) -> some View {
         HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary)
-            Text(rssi.map { "\($0) dBm" } ?? "No Wi-Fi").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
+            Text(rssi.map { $0.dBm } ?? "No Wi-Fi").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
         }
     }
 }
@@ -229,7 +229,7 @@ private struct SwitchList: View {
             }
         } else {
             ForEach(Array(visit.switches.enumerated()), id: \.offset) { _, item in
-                Label("Switched from \(model.directory.label(item.roam.from)) to \(model.directory.label(item.roam.to)) \(when(item.after)), \(item.roam.rssiBefore) to \(item.roam.rssiAfter) dBm",
+                Label("Switched from \(model.directory.label(item.roam.from)) to \(model.directory.label(item.roam.to)) \(when(item.after)), \(item.roam.rssiBefore.signed) to \(item.roam.rssiAfter.dBm)",
                       systemImage: "arrow.left.arrow.right")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }

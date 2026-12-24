@@ -26,7 +26,7 @@ struct UniFiView: View {
         Card {
             Text("Connect your UniFi console").font(.headline)
             Text("This adds access point names, channels, retries and, on most setups, airtime use to your results.")
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("1. Open your console in a browser and sign in.")
                 Text("2. Go to Settings > Control Plane > Integrations. On some versions, Integrations is in the sidebar.")
                 Text("3. Create an API key and paste it here.")
@@ -88,21 +88,47 @@ struct UniFiView: View {
                         Text(ap.model ?? "").foregroundStyle(.secondary)
                         Spacer()
                         if ap.id == snapshot.thisMacAccessPointID {
-                            Label("This Mac" + (snapshot.thisMacSignalAtAP.map { ", heard at \($0) dBm" } ?? ""), systemImage: "laptopcomputer")
+                            Label("This Mac" + (snapshot.thisMacSignalAtAP.map { ", heard at \($0.dBm)" } ?? ""), systemImage: "laptopcomputer")
                             if snapshot.thisMacSignalAtAP != nil { InfoButton(help: MeasureHelp.heardAtAccessPoint) }
                         }
                         if ap.wirelessUplink == true { Label("Mesh", systemImage: "point.3.connected.trianglepath.dotted") }
                         if !ap.online { Label("Offline", systemImage: "xmark.octagon.fill").foregroundStyle(Color.statusCritical) }
                     }
-                    ForEach(ap.radios, id: \.band) { radio in
-                        HStack {
-                            Stat(title: "Band", value: radio.band.rawValue, help: MeasureHelp.band)
-                            Stat(title: "Channel", value: radio.channel.map(String.init) ?? "–", help: MeasureHelp.radioChannel)
-                            Stat(title: "Width", value: radio.widthMHz.map { "\($0) MHz" } ?? "–", help: MeasureHelp.width)
-                            Stat(title: "Airtime", value: format(radio.utilizationPercent, "%"), help: MeasureHelp.airtime)
-                            Stat(title: "Retries", value: format(radio.retriesPercent, "%"), help: MeasureHelp.retries)
-                            Stat(title: "Power", value: radio.txPowerDBm.map { "\($0) dBm" } ?? "–", help: MeasureHelp.power)
-                            Stat(title: "Devices", value: radio.clientCount.map(String.init) ?? "–", help: MeasureHelp.devices)
+                    RadioTable(radios: ap.radios)
+                }
+            }
+        }
+    }
+}
+
+/// One row per radio, under a single row of explained titles.
+private struct RadioTable: View {
+    var radios: [AccessPoint.Radio]
+
+    private static let columns: [(title: String, help: String, value: (AccessPoint.Radio) -> String)] = [
+        ("Band", MeasureHelp.band, { $0.band.rawValue }),
+        ("Channel", MeasureHelp.radioChannel, { $0.channel.map(String.init) ?? "–" }),
+        ("Width", MeasureHelp.width, { $0.widthMHz.map { "\($0) MHz" } ?? "–" }),
+        ("Airtime", MeasureHelp.airtime, { format($0.utilizationPercent, "%") }),
+        ("Retries", MeasureHelp.retries, { format($0.retriesPercent, "%") }),
+        ("Power", MeasureHelp.power, { $0.txPowerDBm?.dBm ?? "–" }),
+        ("Devices", MeasureHelp.devices, { $0.clientCount.map(String.init) ?? "–" }),
+    ]
+
+    var body: some View {
+        if !radios.isEmpty {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
+                    ForEach(Self.columns, id: \.title) { column in
+                        InfoTitle(column.title, help: column.help).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                ForEach(radios, id: \.band) { radio in
+                    GridRow {
+                        ForEach(Self.columns, id: \.title) { column in
+                            Text(column.value(radio)).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                                .accessibilityLabel("\(column.title), \(column.value(radio))")
                         }
                     }
                 }
