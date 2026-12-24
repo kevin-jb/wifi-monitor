@@ -87,9 +87,9 @@ struct SignalChart: View {
         }
         .chartForegroundStyleScale(domain: names, range: names.map(color))
         .chartLegend(names.count > 1 ? .visible : .hidden)
-        .chartYScale(domain: -95 ... -30)
+        .chartYScale(domain: -95 ... -20)
         .chartYAxis {
-            AxisMarks(values: [-90, -80, -70, -60, -50, -40, -30]) {
+            AxisMarks(values: [-90, -80, -70, -60, -50, -40, -30, -20]) {
                 AxisGridLine(stroke: .init(lineWidth: 0.5))
                 AxisValueLabel()
             }

@@ -4,7 +4,8 @@ import WifiCore
 enum Page: String, CaseIterable, Identifiable {
     case live = "Live", rooms = "Rooms", walk = "Walk Test", watch = "Drop Monitor", suggestions = "Suggestions", unifi = "UniFi"
 
-    var id: String { rawValue }
+    // The sidebar selects by id, so this must match the selection type.
+    var id: Self { self }
     var symbol: String {
         switch self {
         case .live: "wifi"
