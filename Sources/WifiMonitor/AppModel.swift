@@ -73,13 +73,21 @@ final class AppModel {
                 canSave = false
                 errorMessage = "Your saved rooms couldn't be read, so nothing will be saved this time, to protect the file. It's in \(support.path)/WiFi Monitor/data.json."
             }
-            recordings = store.loadRecordings()
+            Task { await loadRecordings() }
         }
         refresh()
         // In the model, because closing the window can remove the views before the app quits.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stopRecording() }
         }
+    }
+
+    private func loadRecordings() async {
+        let loaded = await Task.detached { [store] in store.loadRecordings() }.value
+        // One made in the meantime may already be on disk too.
+        let known = Set(recordings.map(\.id) + [recording?.id].compactMap { $0 })
+        recordings += loaded.filter { !known.contains($0.id) }
+        refresh()
     }
 
     func start() async {
