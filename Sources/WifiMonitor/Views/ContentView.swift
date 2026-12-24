@@ -28,12 +28,19 @@ struct ContentView: View {
         let problemCount: Int = model.issues.filter { $0.status == .open && $0.finding.severity > .info }.count
         NavigationSplitView {
             List(Page.allCases, selection: $page) { page in
-                Label(page.rawValue, systemImage: page.symbol)
+                let isOpen = page == (self.page ?? .live)
+                Label { Text(page.rawValue).foregroundStyle(isOpen ? .person : .ink) } icon: { Image(systemName: page.symbol).foregroundStyle(isOpen ? .person : .muted).frame(width: 22) }
+                    .font(.strong)
                     .badge(page == .suggestions ? problemCount : 0)
+                    .padding(.vertical, 3)
+                    .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(isOpen ? .personSoft : .clear).padding(.horizontal, 10))
+                    .background(NoSystemSelection())
             }
+            .scrollContentBackground(.hidden).background(.paper)
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
-            Group {
+            VStack(spacing: 0) {
+                banner
                 switch page ?? .live {
                 case .live: LiveView()
                 case .rooms: RoomsView()
@@ -44,8 +51,11 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .top, spacing: 0) { banner }
+            .background(.paper)
+            .toolbarBackground(.paper, for: .windowToolbar)
         }
+        .font(.copy).foregroundStyle(.ink).tint(.person)
+        .buttonStyle(.console).toggleStyle(ConsoleCheckboxStyle())
         .navigationTitle((page ?? .live).rawValue)
         .task { await model.start() }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -55,11 +65,11 @@ struct ContentView: View {
 
     @ViewBuilder private var banner: some View {
         if model.isDemo {
-            bar { Label("Demo with made-up data. Measuring is off.", systemImage: "theatermasks") }
+            bar { label("Demo with made-up data. Measuring is off.", symbol: "theatermasks") }
         } else if !model.location.granted {
             bar {
-                Label("macOS hides access point names until you allow Location. Without it, roaming and channel checks don't work. Your location is never read.",
-                      systemImage: "location.slash")
+                label("macOS hides access point names until you allow Location. Without it, roaming and channel checks don't work. Your location is never read.",
+                      symbol: "location.slash", tint: .person)
                 Spacer()
                 if model.location.status == .notDetermined {
                     Button("Allow…") { model.location.request() }
@@ -70,9 +80,15 @@ struct ContentView: View {
         }
     }
 
+    /// Not a `Notice`: its fixed height would set the window's smallest height.
+    private func label(_ text: String, symbol: String, tint: Color = .muted) -> some View {
+        Label { Text(text).foregroundStyle(.ink2) } icon: { Image(systemName: symbol).foregroundStyle(tint) }
+    }
+
     private func bar(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack { content() }
-            .font(.callout).padding(.horizontal, 20).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading).background(.bar)
+        HStack(spacing: 16) { content() }
+            .padding(.horizontal, 24).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading).background(.panel)
+            .overlay(alignment: .bottom) { Rule() }.overlay(alignment: .top) { Rule() }
     }
 }
