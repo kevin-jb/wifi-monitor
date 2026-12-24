@@ -20,13 +20,17 @@ final class AppModel {
     /// Long enough for the Mac to settle on an access point after entering a room.
     private static let walkScanDelay = 30.0
 
+    /// How long after joining Wi-Fi the choice of access point says little about roaming.
+    private static let reconnectWindow: TimeInterval = 600
+
     let isDemo: Bool
     let location = LocationPermission()
 
     private(set) var saved = SavedData()
     private(set) var recordings: [Recording] = []
     private(set) var summaries: [RoomSummary] = []
-    private(set) var findings: [Finding] = []
+    /// Worst first. Every problem found so far, including fixed and dismissed ones.
+    private(set) var issues: [IssueState] = []
     private(set) var directory = APDirectory()
 
     /// The last few minutes of readings. A nil sample means not connected.
@@ -49,6 +53,10 @@ final class AppModel {
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var canSave = true
     @ObservationIgnored private var started = false
+    /// False until UniFi has answered or failed, because it names the access points that
+    /// findings are about.
+    @ObservationIgnored private var canRecordIssues = false
+    @ObservationIgnored private var lastReconnect: Date?
     @ObservationIgnored private var measureTask: Task<Void, Never>?
     @ObservationIgnored private var recordTask: Task<Void, Never>?
 
@@ -60,6 +68,7 @@ final class AppModel {
         store = Store(folder: support.appendingPathComponent("WiFi Monitor"))
         if demo {
             saved = DemoData.data()
+            canRecordIssues = true
             recordings = [DemoData.walk(rooms: saved.rooms)]
             snapshot = DemoData.snapshot
             console = .connected
@@ -68,6 +77,7 @@ final class AppModel {
                 point.date = Date().addingTimeInterval(Double(index - 90))
                 addLive(point)
             }
+            recordDemoIssues()
         } else {
             do { saved = try store.load() } catch {
                 canSave = false
@@ -90,12 +100,28 @@ final class AppModel {
         refresh()
     }
 
+    /// Replays the made-up measurements in order, with a fix in between.
+    private func recordDemoIssues() {
+        let dates = saved.measurements.map(\.date)
+        guard let first = dates.min(), let last = dates.max() else { return }
+        let middle = first.addingTimeInterval(last.timeIntervalSince(first) / 2)
+        let earlier = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements.filter { $0.date < middle })
+        saved.issues.record(Diagnosis(rooms: earlier, allRooms: saved.rooms, unifi: nil, directory: APDirectory(snapshot: snapshot)))
+        for change in DemoData.fixes(saved.rooms) {
+            guard let index = saved.issues.firstIndex(where: { $0.id == change.issue }) else { continue }
+            saved.issues[index].fixes = [Issue.Fix(date: middle, note: change.note)]
+        }
+    }
+
     func start() async {
         guard !isDemo, !started else { return }
         started = true
         if location.status == .notDetermined { location.request() }
         if !consoleAddress.isEmpty, let key = Keychain.read() {
             Task { await connect(address: consoleAddress, key: key) }
+        } else {
+            canRecordIssues = true
+            refresh()
         }
         while !Task.isCancelled {
             addLive(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
@@ -105,24 +131,63 @@ final class AppModel {
     }
 
     private func addLive(_ point: RecordingPoint) {
+        // One missing reading can be a switch between access points.
+        if point.sample != nil, live.count > 1, live.suffix(2).allSatisfy({ $0.sample == nil }) { lastReconnect = point.date }
         live.append(point)
         live.removeFirst(max(0, live.count - 180))
         if let bssid = point.sample?.bssid, !liveBSSIDs.contains(bssid) { liveBSSIDs.append(bssid) }
     }
 
     private func refresh() {
-        directory = APDirectory(snapshot: snapshot, learned: saved.learnedAccessPoints)
-        summaries = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements)
-        // Only the newest of each kind, so that problems you've fixed disappear
-        // once you record again.
-        let newest = [Recording.Kind.walk, .watch].compactMap { kind in recordings.first { $0.kind == kind } }
-        findings = Diagnosis(rooms: summaries, recordings: newest, unifi: snapshot, directory: directory).findings()
+        directory = APDirectory(snapshot: snapshot, known: saved.knownAccessPoints, learned: saved.learnedAccessPoints)
+        summaries = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements, tests: saved.tests)
+        if canRecordIssues {
+            let before = saved.issues
+            let newest = [Recording.Kind.walk, .watch].compactMap { kind in
+                recordings.first { $0.kind == kind && !saved.tests.contains($0.id.uuidString) }
+            }
+            saved.issues.record(Diagnosis(rooms: summaries, allRooms: saved.rooms, recordings: newest, unifi: snapshot, directory: directory), tests: saved.tests)
+            if saved.issues != before { write() }
+        }
+        issues = saved.issues.states(tests: saved.tests)
     }
 
     private func save() {
         refresh()
+        write()
+    }
+
+    private func write() {
         guard !isDemo, canSave else { return }
         do { try store.save(saved) } catch { errorMessage = "Couldn't save: \(error.localizedDescription)" }
+    }
+
+    // MARK: Issues
+
+    private func update(_ id: Issue.ID, _ change: (inout Issue) -> Void) {
+        guard let index = saved.issues.firstIndex(where: { $0.id == id }) else { return }
+        change(&saved.issues[index])
+        save()
+    }
+
+    /// `note` says what you changed.
+    func markFixed(_ id: Issue.ID, note: String) {
+        update(id) { $0.fixes.append(.init(date: Date(), note: note.trimmingCharacters(in: .whitespacesAndNewlines))) }
+    }
+
+    /// Takes back the latest fix.
+    func reopen(_ id: Issue.ID) { update(id) { _ = $0.fixes.popLast() } }
+    func keepTracking(_ id: Issue.ID) { update(id) { $0.keptOpen = Date() } }
+    func dismiss(_ id: Issue.ID) { update(id) { $0.dismissed = Date() } }
+    func restore(_ id: Issue.ID) { update(id) { $0.dismissed = nil } }
+
+    /// `id` is a `CheckSource.id`: the UUID string of a measurement or a recording.
+    func isTest(_ id: String) -> Bool { saved.tests.contains(id) }
+
+    /// Tests stay in the history but don't count for suggestions, scores or comparisons.
+    func setTest(_ id: String, _ isTest: Bool) {
+        if isTest { saved.tests.insert(id) } else { saved.tests.remove(id) }
+        save()
     }
 
     // MARK: Rooms
@@ -137,6 +202,7 @@ final class AppModel {
     func rename(_ room: Room, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = saved.rooms.firstIndex(where: { $0.id == room.id }) else { return }
+        for issue in saved.issues.indices { saved.issues[issue].renameRoom(room.id, from: saved.rooms[index].name, to: name) }
         saved.rooms[index].name = name
         save()
     }
@@ -145,6 +211,9 @@ final class AppModel {
         if measuring?.room.id == room.id { cancelMeasuring() }
         saved.rooms.removeAll { $0.id == room.id }
         saved.measurements.removeAll { $0.roomID == room.id }
+        // Those about other rooms too stay.
+        let left = Set(saved.rooms.map(\.id))
+        saved.issues.removeAll { !$0.roomIDs.isEmpty && $0.roomIDs.isDisjoint(with: left) }
         save()
     }
 
@@ -181,19 +250,32 @@ final class AppModel {
         guard let interface = WifiReader.interfaceName, await WifiReader.sample() != nil else { throw NotConnected() }
         let route = Route.current(interface: interface)
         var result = RoomMeasurement(roomID: room.id, date: Date(), samples: [], otherRouteActive: route.otherRouteActive)
+        result.afterReconnect = lastReconnect.map { Date().timeIntervalSince($0) < Self.reconnectWindow } ?? false
 
         async let gateway = pingIfKnown(route.gateway, interface)
         async let internet = pingIfKnown(NetworkTests.internetHost, interface)
+        async let secondInternet = pingIfKnown(NetworkTests.secondInternetHost, interface)
+        async let names = lookUpNames(route, interface)
         for _ in 0..<15 {
             if let sample = await WifiReader.sample() { result.samples.append(sample) }
             try await Task.sleep(for: .seconds(1))
         }
         result.gatewayPing = try await gateway
-        result.internetPing = try await internet
+        // The better one, because the other's loss is that server's own trouble.
+        result.internetPing = try await [internet, secondInternet].compactMap { $0 }.min { $0.lossPercent < $1.lossPercent }
+        result.dns = await names
         guard !result.samples.isEmpty else { throw NotConnected() }
 
         if route.gateway == nil { result.problems.append("Your router's address wasn't found, so delay to it wasn't tested.") }
-        if result.gatewayPing?.received == 0, (result.internetPing?.received ?? 0) > 0 {
+        var internetWorks = (result.internetPing?.received ?? 0) > 0
+        if result.internetPing?.received == 0, await NetworkTests.web(interface: interface).ms != nil {
+            internetWorks = true
+            result.internetPing = nil
+            result.problems.append("This network blocks pings to the internet, so loss there wasn't tested. Web connections work.")
+        }
+        // If the router is silent too, macOS may be blocking the local network, where DNS usually is.
+        if result.dns?.received == 0, (result.gatewayPing?.received ?? 0) == 0 { result.dns = nil }
+        if result.gatewayPing?.received == 0, internetWorks {
             // The router is clearly working, so total loss says nothing about Wi-Fi.
             result.gatewayPing = nil
             result.problems.append("Your router didn't answer pings although the internet did. Allow WiFi Monitor under System Settings > Privacy & Security > Local Network. If it's already allowed, your router ignores pings.")
@@ -220,6 +302,18 @@ final class AppModel {
     private func pingIfKnown(_ host: String?, _ interface: String) async throws -> PingResult? {
         guard let host else { return nil }
         return try await NetworkTests.ping(host, interface: interface, count: 70)
+    }
+
+    /// Three lookups, spread out a little. Nil if none could be tried.
+    private func lookUpNames(_ route: Route, _ interface: String) async -> PingResult? {
+        var tried: [Probe] = []
+        for _ in 0..<3 {
+            let result = await NetworkTests.lookup(route, interface: interface)
+            if result != .notRun { tried.append(result) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let times = tried.compactMap(\.ms)
+        return tried.isEmpty ? nil : PingResult(host: "DNS", sent: tried.count, received: times.count, timesMs: times)
     }
 
     private func learnAccessPoint(from result: RoomMeasurement, now: WifiSample?) {
@@ -267,6 +361,7 @@ final class AppModel {
         recordTask = Task {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             var visit: (room: UUID, since: Date, scanned: Bool)?
+            var routerAnswered = false
             while !Task.isCancelled {
                 let began = Date()
                 let room = kind == .walk ? walkRoom : nil
@@ -274,10 +369,19 @@ final class AppModel {
                 // A scan takes the radio off its channel, so lost replies would mean nothing.
                 let isQuiet = isScanning
                 // Read each time, because the router can change when Wi-Fi reconnects.
-                let gateway = Route.current(interface: interface).gateway
-                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(gateway, interface: interface)
+                let route = Route.current(interface: interface)
+                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(route.gateway, interface: interface)
                 async let internet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.internetHost, interface: interface)
-                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room)
+                async let secondInternet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.secondInternetHost, interface: interface)
+                async let names: Probe? = kind == .walk ? nil : isQuiet ? .notRun : NetworkTests.lookup(route, interface: interface)
+                var point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room, secondInternet: secondInternet)
+                if point.gateway.ms != nil { routerAnswered = true }
+                // On a walk, a router that has just gone silent explains it. Trying more would
+                // only slow down the readings around a switch of access points.
+                if point.internetLost, kind == .watch || point.gateway.ms != nil || !routerAnswered {
+                    point.web = await NetworkTests.web(interface: interface)
+                }
+                point.dns = await names
                 if Task.isCancelled { break }
                 recording?.points.append(point)
                 if let current = visit, current.room == walkRoom {
@@ -380,11 +484,18 @@ final class AppModel {
             // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
             guard console != .off, !Task.isCancelled else { return }
             snapshot = new
+            let known = new.accessPoints.map { AccessPoint(id: $0.id, name: $0.name, mac: $0.mac, bssids: $0.bssids) }
+            if known != saved.knownAccessPoints {
+                saved.knownAccessPoints = known
+                write()
+            }
             console = .connected
+            canRecordIssues = true
         } catch {
             guard console != .off, !Task.isCancelled else { return }
             snapshot = nil
             console = (error as? UntrustedCertificate).map(Console.needsTrust) ?? .failed(error.localizedDescription)
+            canRecordIssues = true
         }
         refresh()
     }
@@ -401,6 +512,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "consoleAddress")
         UserDefaults.standard.removeObject(forKey: "consoleFingerprint")
         console = .off
+        canRecordIssues = true
         snapshot = nil
         refresh()
     }

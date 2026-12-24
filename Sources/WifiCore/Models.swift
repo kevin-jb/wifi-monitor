@@ -118,6 +118,12 @@ public struct RoomMeasurement: Codable, Identifiable, Equatable, Sendable {
     public var otherRouteActive: Bool
     /// Tests that did not produce a result, in words the user can act on.
     public var problems: [String]
+    // Optional, because measurements saved by earlier versions have neither.
+    /// Lookups of a name through the DNS servers of the Wi-Fi network.
+    public var dns: PingResult?
+    /// The Mac had joined Wi-Fi in the last few minutes, so it had only just picked an
+    /// access point. That can hide a roaming problem.
+    public var afterReconnect: Bool?
 
     public init(id: UUID = UUID(), roomID: UUID, date: Date, samples: [WifiSample],
                 gatewayPing: PingResult? = nil, internetPing: PingResult? = nil,
@@ -151,8 +157,19 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
     public var gateway: Probe
     public var internet: Probe
     public var roomID: UUID?
+    // Optional, because recordings saved by earlier versions have none of these.
+    /// A ping to a second server, so that one server's trouble isn't mistaken for an outage.
+    public var secondInternet: Probe?
+    /// A web connection, only tried when neither server answers.
+    public var web: Probe?
+    /// A lookup through the DNS servers of the Wi-Fi network.
+    public var dns: Probe?
 
-    public init(date: Date, sample: WifiSample?, gateway: Probe = .notRun, internet: Probe = .notRun, roomID: UUID? = nil) {
+    public init(date: Date, sample: WifiSample?, gateway: Probe = .notRun, internet: Probe = .notRun, roomID: UUID? = nil,
+                secondInternet: Probe? = nil, web: Probe? = nil, dns: Probe? = nil) {
+        self.secondInternet = secondInternet
+        self.web = web
+        self.dns = dns
         self.date = date
         self.sample = sample
         self.gateway = gateway
@@ -163,7 +180,12 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
     /// Neither the router nor anything beyond it answered. If the internet replied,
     /// the router is merely ignoring pings or macOS is blocking them. The router isn't
     /// pinged when the Mac has no address for it, which is an outage too.
-    public var routerLost: Bool { gateway.ms == nil && internet.ms == nil && (gateway == .lost || internet == .lost) }
+    public var routerLost: Bool { gateway.ms == nil && !internetWorks && (gateway == .lost || internet == .lost) }
+
+    /// Something on the internet answered.
+    public var internetWorks: Bool { [internet, secondInternet, web].contains { $0?.ms != nil } }
+    /// The internet was tried in every way, and nothing answered.
+    public var internetLost: Bool { internet == .lost && !internetWorks }
 }
 
 /// The access points heard from one room during a walk.

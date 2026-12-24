@@ -25,7 +25,7 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var model = model
-        let problemCount: Int = model.findings.filter { $0.severity > .info }.count
+        let problemCount: Int = model.issues.filter { $0.status == .open && $0.finding.severity > .info }.count
         NavigationSplitView {
             List(Page.allCases, selection: $page) { page in
                 Label(page.rawValue, systemImage: page.symbol)

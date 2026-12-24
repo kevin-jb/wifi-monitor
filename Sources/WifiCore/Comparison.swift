@@ -1,0 +1,50 @@
+import Foundation
+
+/// One room before and after a change.
+public struct RoomComparison: Identifiable, Equatable, Sendable {
+    public enum Verdict: Sendable { case better, same, worse }
+
+    public var room: Room
+    /// Scored alike, so that a test only one of them has doesn't look like a change. That
+    /// can differ from the score shown elsewhere for the same measurement.
+    public var before: RoomSummary
+    public var after: RoomSummary
+    public var verdict: Verdict
+
+    public var id: UUID { room.id }
+
+    /// Measuring twice in the same spot already differs by a few points.
+    static let clearDifference = 8
+
+    /// The last usable measurement before `date` against the latest one since, in room order.
+    /// Rooms without both are left out. Right after reconnecting, the Mac has freshly picked
+    /// an access point, so those measurements would credit the change with too much.
+    public static func around(_ date: Date, rooms: [Room], measurements: [RoomMeasurement], tests: Set<String>) -> [RoomComparison] {
+        let usable = measurements.filter { !$0.samples.isEmpty && $0.afterReconnect != true && !tests.contains($0.id.uuidString) }
+        let pairs = rooms.compactMap { room -> (room: Room, before: RoomMeasurement, after: RoomMeasurement)? in
+            let own = usable.filter { $0.roomID == room.id }
+            guard let before = own.filter({ $0.date < date }).max(by: { $0.date < $1.date }),
+                  let after = own.filter({ $0.date > date }).max(by: { $0.date < $1.date }) else { return nil }
+            return (room, before, after)
+        }
+        // Over Ethernet or a VPN the test doesn't describe Wi-Fi.
+        func down(_ m: RoomMeasurement) -> Double? { m.otherRouteActive ? nil : m.speed?.downMbps }
+        func pinged(_ m: RoomMeasurement) -> Bool { (m.gatewayPing?.sent ?? 0) > 0 }
+        let best = pairs.flatMap { [down($0.before), down($0.after)] }.compactMap { $0 }.max()
+
+        return pairs.compactMap { room, before, after in
+            let bothTested = down(before) != nil && down(after) != nil, bothPinged = pinged(before) && pinged(after)
+            func summary(_ measurement: RoomMeasurement) -> RoomSummary? {
+                var scored = measurement
+                if !bothPinged { scored.gatewayPing = nil }
+                var summary = RoomSummary(room: room, measurement: scored, bestDownMbps: bothTested ? best : nil)
+                summary?.measurement = measurement
+                return summary
+            }
+            guard let old = summary(before), let new = summary(after) else { return nil }
+            let change = new.score - old.score
+            return RoomComparison(room: room, before: old, after: new,
+                                  verdict: change >= clearDifference ? .better : change <= -clearDifference ? .worse : .same)
+        }
+    }
+}

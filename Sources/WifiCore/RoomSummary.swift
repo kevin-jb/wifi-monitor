@@ -47,10 +47,10 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
         score = Self.score(rssi: rssi, ping: measurement.gatewayPing, down: measurement.speed?.downMbps, bestDown: bestDownMbps)
     }
 
-    /// The newest usable measurement of each room, in room order.
-    public static func latest(rooms: [Room], measurements: [RoomMeasurement]) -> [RoomSummary] {
+    /// The newest usable measurement of each room, in room order. Tests are skipped.
+    public static func latest(rooms: [Room], measurements: [RoomMeasurement], tests: Set<String> = []) -> [RoomSummary] {
         let newest = rooms.compactMap { room -> (Room, RoomMeasurement)? in
-            measurements.filter { $0.roomID == room.id && !$0.samples.isEmpty }
+            measurements.filter { $0.roomID == room.id && !$0.samples.isEmpty && !tests.contains($0.id.uuidString) }
                 .max { $0.date < $1.date }.map { (room, $0) }
         }
         let best = newest.compactMap { $0.1.speed?.downMbps }.max()

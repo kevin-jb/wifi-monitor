@@ -18,8 +18,12 @@ enum MeasureHelp {
     static let routerJitter = "How much the router delay varies from one reply to the next. High jitter makes calls and games stutter. 10 ms or more is a problem."
     static let routerLoss = "Test messages to your router that got no reply. This is inside your home, so your internet provider isn't the cause. It should be close to 0%; 2% or more is a problem."
     static let internetLoss = "Test messages to a server on the internet that got no reply. If this is high while loss to the router is near 0%, the problem is beyond your Wi-Fi."
+    static let nameLookup = "Before your Mac can open a website, it asks a DNS server, usually your router, to turn the name into an address. This is how long the answer typically takes. If lookups are slow, pages start loading late. If they fail, nothing loads although Wi-Fi works."
     static let download = "How fast data arrives from the internet in this spot. It affects streaming, browsing and updates. It can't exceed your internet plan, so compare it with your best room."
     static let upload = "How fast data leaves for the internet from this spot. It affects video calls, backups and sending files. Many internet plans have much slower upload than download."
+    static let test = "Use this if you only tried something out, such as turning Wi-Fi off and on. The measurement is then ignored for all suggestions, scores and comparisons. If it was a recording, all of it is ignored. You can undo this in the room's list of measurements, or where the recording is shown."
+    static let markTest = "Tick Test for a measurement you made only to try something out, such as after turning Wi-Fi off and on. It's then ignored for suggestions, scores and comparisons, until you clear the mark."
+    static let comparedScore = "Out of 100. Both scores use only the tests that were made before and after, so they can differ from the score on the Rooms page. Less than 8 points apart counts as about the same, because measuring twice in the same spot already differs a little."
 
     // Recordings
     static let length = "The time from the first reading to the last."

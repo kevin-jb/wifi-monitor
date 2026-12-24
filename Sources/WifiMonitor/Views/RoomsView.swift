@@ -83,7 +83,7 @@ private struct RoomCard: View {
                 // The card only has room for problems. The details also say when it's fine.
                 if let roaming = RoomRoaming(room: summary, directory: model.directory), roaming != .fine { RoamingNotice(roaming: roaming) }
             } else {
-                Text("Not measured yet").foregroundStyle(.secondary)
+                Text(model.measurements(of: room).isEmpty ? "Not measured yet" : "Only measured as a test so far").foregroundStyle(.secondary)
             }
             Group {
                 if let measuring = model.measuring, measuring.room.id == room.id {
@@ -137,6 +137,7 @@ private struct RoomDetail: View {
     var body: some View {
         if let room {
             let summary = model.summaries.first { $0.id == roomID }
+            let all = model.measurements(of: room)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -149,11 +150,13 @@ private struct RoomDetail: View {
                     if let summary {
                         latest(summary)
                         accessPoints(summary)
-                        history(model.measurements(of: room))
-                        heard(summary)
+                    } else if all.contains(where: isTest) {
+                        Notice(text: "Every measurement of this room is marked as a test, so there's no score. Measure again, or clear a mark below.")
                     } else {
                         ContentUnavailableView("Not measured yet", systemImage: "wifi", description: Text("Go back and press Measure while you're in this room."))
                     }
+                    history(all)
+                    if let summary { heard(summary) }
                 }
                 .padding(20)
             }
@@ -176,18 +179,22 @@ private struct RoomDetail: View {
                 Stat(title: "Signal", value: summary.rssi.dBm, help: MeasureHelp.signal, grade: .signal(summary.rssi))
                 Stat(title: "Margin over noise", value: summary.snr.map { "\($0) dB" } ?? "–", help: MeasureHelp.noiseMargin)
                 Stat(title: "Access point", value: model.directory.label(summary.link.bssid), help: MeasureHelp.accessPoint)
-                Stat(title: "Band", value: summary.link.band?.rawValue ?? "–", help: MeasureHelp.band)
-                Stat(title: "Channel", value: summary.link.channel.map(String.init) ?? "–", help: MeasureHelp.channel)
+                Stat(title: "Band and channel", value: (summary.link.band?.rawValue ?? "–") + (summary.link.channel.map { ", \($0)" } ?? ""),
+                     help: MeasureHelp.band + "\n\n" + MeasureHelp.channel)
                 Stat(title: "Link speed", value: format(summary.txRateMbps, "Mbps"), help: MeasureHelp.linkSpeed)
                 Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
                 Stat(title: "Router jitter", value: format(m.gatewayPing?.jitterMs, "ms"), help: MeasureHelp.routerJitter)
                 Stat(title: "Lost to router", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
                 Stat(title: "Lost to internet", value: format(m.internetPing?.lossPercent, "%"), help: MeasureHelp.internetLoss)
+                Stat(title: "Name lookup", value: m.dns.map { $0.sent > 0 && $0.received == 0 } == true ? "Failed" : format(m.dns?.medianMs, "ms"), help: MeasureHelp.nameLookup)
                 Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"), help: MeasureHelp.download)
                 Stat(title: "Upload", value: format(m.speed?.upMbps, "Mbps"), help: MeasureHelp.upload)
             }
             if m.otherRouteActive {
                 Notice(text: "Ethernet or a VPN was active, so the speed result isn't used for suggestions.", symbol: "exclamationmark.triangle")
+            }
+            if m.afterReconnect == true {
+                Notice(text: "Measured just after your Mac joined Wi-Fi, so it can't show whether a roaming problem is gone.", symbol: Self.reconnectSymbol)
             }
             ForEach(m.problems, id: \.self) { Notice(text: $0, symbol: "exclamationmark.triangle") }
         }
@@ -197,29 +204,53 @@ private struct RoomDetail: View {
         if !summary.measurement.heard.isEmpty {
             Card {
                 InfoTitle("Your access points here", help: MeasureHelp.accessPointScan).font(.headline)
-                if let roaming = RoomRoaming(room: summary, directory: model.directory) { RoamingNotice(roaming: roaming) }
+                // Right after reconnecting, being on the right one says nothing about roaming.
+                if let roaming = RoomRoaming(room: summary, directory: model.directory), roaming != .fine || summary.measurement.afterReconnect != true {
+                    RoamingNotice(roaming: roaming)
+                }
                 AccessPointList(scan: AccessPointScan(date: summary.measurement.date, heard: summary.measurement.heard, link: summary.link))
             }
         }
     }
 
+    private static let reconnectSymbol = "arrow.clockwise"
+
+    private func isTest(_ measurement: RoomMeasurement) -> Bool { model.isTest(measurement.id.uuidString) }
+
     @ViewBuilder private func history(_ all: [RoomMeasurement]) -> some View {
-        if all.count > 1 {
+        if !all.isEmpty {
             Card {
-                Text("Every measurement").font(.headline)
+                InfoTitle("Every measurement", help: MeasureHelp.markTest).font(.headline)
                 Table(all.reversed()) {
-                    TableColumn("When") { Text($0.date, format: .dateTime.month().day().hour().minute()) }
+                    TableColumn("When") { m in
+                        HStack(spacing: 4) {
+                            Text(m.date, format: .dateTime.month().day().hour().minute())
+                            if m.afterReconnect == true {
+                                Image(systemName: Self.reconnectSymbol).font(.caption).foregroundStyle(.secondary)
+                                    .help("Your Mac had just joined Wi-Fi").accessibilityLabel("Your Mac had just joined Wi-Fi")
+                            }
+                        }
+                    }
+                    .width(min: 130, ideal: 140)
+                    // Second, because a narrow window hides the last columns.
+                    TableColumn("Test") { m in
+                        Toggle("Test", isOn: Binding(get: { isTest(m) }, set: { model.setTest(m.id.uuidString, $0) }))
+                            .labelsHidden().toggleStyle(.checkbox).help(MeasureHelp.markTest)
+                    }
+                    .width(40)
                     TableColumn("Signal") { m in
                         let rssi = Stats.median(m.samples.map(\.rssi))
                         Text(rssi.map { $0.dBm } ?? "–").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .primary).help(MeasureHelp.signal)
                     }
-                    TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")).help(MeasureHelp.routerDelay) }
-                    TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")).help(MeasureHelp.routerLoss) }
-                    TableColumn("Down") { Text(format($0.speed?.downMbps, "Mbps")).help(MeasureHelp.download) }
-                    TableColumn("Up") { Text(format($0.speed?.upMbps, "Mbps")).help(MeasureHelp.upload) }
+                    .width(min: 64, ideal: 80)
+                    TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")).help(MeasureHelp.routerDelay) }.width(min: 64, ideal: 80)
+                    TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")).help(MeasureHelp.routerLoss) }.width(min: 40, ideal: 60)
+                    TableColumn("Down") { Text(format($0.speed?.downMbps, "Mbps")).help(MeasureHelp.download) }.width(min: 64, ideal: 80)
+                    TableColumn("Up") { Text(format($0.speed?.upMbps, "Mbps")).help(MeasureHelp.upload) }.width(min: 64, ideal: 80)
                 }
                 .monospacedDigit()
                 .frame(height: min(CGFloat(all.count) * 28 + 40, 260))
+                if all.contains(where: { $0.afterReconnect == true }) { Notice(text: "Your Mac had just joined Wi-Fi.", symbol: Self.reconnectSymbol) }
             }
         }
     }

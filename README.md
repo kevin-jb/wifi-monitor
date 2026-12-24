@@ -41,12 +41,27 @@ macOS may ask again after you rebuild, because the app is signed for your Mac on
 
 1. **Rooms.** Add your rooms. Take the Mac to each one, put it where you normally use it, and press Measure. Start in the room with the router, which gives the others something to compare with. Each takes up to a minute with the speed test, about 20 seconds without. It ends with a scan for your access points, and the room shows a warning if your Mac hadn't switched to a much stronger one.
 2. **Walk Test.** Press Start and carry your Mac from room to room, clicking each room's name as you enter it. Stay about 40 seconds: after 30 the app scans, then says when to move on. For each room you see the signal, how long your Mac took to switch access points, if it did, and whether a much stronger one was available.
-3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and whether Wi-Fi or your internet service caused it.
-4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, then measure the same rooms again.
+3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and each slow or patchy stretch, and whether Wi-Fi or your internet service caused it.
+4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, press **I Fixed It** and note what you changed, then measure the same rooms again to compare before and after.
 
 The speed test is Apple's `networkQuality`. It can use several hundred megabytes per room on a fast connection.
 
 To compare your access points from one spot, press Scan on the **Live** page. It lists how strongly your Mac hears each one. Scanning can briefly interrupt calls, so the page only does it when you ask.
+
+## Keep track of suggestions
+
+A suggestion stays until you say what became of it. When a new check no longer sees the problem, the app asks:
+
+| Choice | What it does |
+|---|---|
+| I Fixed It | Saves what you changed and compares every room before and after. The suggestion reopens if the problem is seen again. |
+| Keep Tracking | It's still real. The suggestion stays open with its history, such as "Seen in 3 of 5 checks". |
+| That Was a Test | Ignores that measurement or recording for suggestions, scores and comparisons. It stays in the history, where you can undo this. |
+| Dismiss | Hides the suggestion, even if the problem is seen again, until you restore it. |
+
+Only a check that could have seen a problem counts. Measuring the kitchen says nothing about the office, and a Drop Monitor recording has to run for at least 30 minutes to suggest that a problem is gone.
+
+Turning Wi-Fi off and on makes your Mac pick an access point afresh, which can hide a roaming problem. If the app is open when that happens, measurements in the next 10 minutes don't count as a sign that such a problem is gone.
 
 ## Connect UniFi
 
@@ -70,7 +85,7 @@ Results describe your Mac. Phones and smart home devices usually have weaker rad
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` and Apple's speed test servers. Exported reports leave out IP addresses and neighbours' network names.
+Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP addresses and neighbours' network names.
 
 ## Development
 

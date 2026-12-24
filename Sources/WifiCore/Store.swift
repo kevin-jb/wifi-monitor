@@ -5,11 +5,29 @@ public struct SavedData: Codable, Equatable, Sendable {
     public var measurements: [RoomMeasurement] = []
     /// BSSID to access point name, learned from UniFi.
     public var learnedAccessPoints: [String: String] = [:]
+    /// The access points UniFi last reported, without their readings. They keep names right
+    /// while the console can't be reached.
+    public var knownAccessPoints: [AccessPoint] = []
+    /// Every problem found, with what you decided about it.
+    public var issues: [Issue] = []
+    /// Measurements and recordings you marked as a test, by `CheckSource.id`.
+    public var tests: Set<String> = []
 
     public init(rooms: [Room] = [], measurements: [RoomMeasurement] = [], learnedAccessPoints: [String: String] = [:]) {
         self.rooms = rooms
         self.measurements = measurements
         self.learnedAccessPoints = learnedAccessPoints
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rooms = try c.decode([Room].self, forKey: .rooms)
+        measurements = try c.decode([RoomMeasurement].self, forKey: .measurements)
+        learnedAccessPoints = try c.decode([String: String].self, forKey: .learnedAccessPoints)
+        // Files saved by earlier versions have none of these.
+        knownAccessPoints = try c.decodeIfPresent([AccessPoint].self, forKey: .knownAccessPoints) ?? []
+        issues = try c.decodeIfPresent([Issue].self, forKey: .issues) ?? []
+        tests = try c.decodeIfPresent(Set<String>.self, forKey: .tests) ?? []
     }
 }
 
