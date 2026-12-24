@@ -350,11 +350,16 @@ final class AppModel {
         await refreshConsole()
     }
 
+    private struct KeyUnreadable: LocalizedError {
+        var errorDescription: String? { "The API key couldn't be saved to or read from your Mac's keychain. Paste it again, and choose Allow if macOS asks." }
+    }
+
     func refreshConsole() async {
-        guard !isDemo, console != .off, let key = Keychain.read() else { return }
+        guard !isDemo, console != .off else { return }
         let transport = ConsoleTransport(trustedFingerprint: UserDefaults.standard.string(forKey: "consoleFingerprint"))
         defer { transport.close() }
         do {
+            guard let key = Keychain.read() else { throw KeyUnreadable() }
             let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
             let new = try await UniFiClient(address: consoleAddress, apiKey: key, transport: transport).snapshot(localIP: localIP)
             guard console != .off else { return } // Disconnected while waiting.
