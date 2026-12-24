@@ -72,7 +72,7 @@ struct SuggestionsView: View {
             case .open where nothingMeasured:
                 EmptyNote("Nothing measured yet", "Measure a few rooms first, including the one nearest your router.")
             case .open:
-                EmptyNote("No problems found")
+                EmptyNote(model.issues.isEmpty ? "No problems found" : "No open suggestions")
             case .fixed:
                 EmptyNote("Nothing fixed yet", "After you change something, press I Fixed It on its suggestion. You can then compare your rooms before and after.")
             case .dismissed:

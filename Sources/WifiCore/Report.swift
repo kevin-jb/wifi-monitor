@@ -12,7 +12,7 @@ public enum Report {
 
         let open = issues.filter { $0.status == .open }, fixed = issues.filter { $0.status == .fixed }
         lines += ["## Open suggestions", ""]
-        if open.isEmpty { lines += [fixed.isEmpty ? "No problems found." : "No open suggestions. The problems below were marked as fixed.", ""] }
+        if open.isEmpty { lines += [issues.isEmpty ? "No problems found." : "No open suggestions.", ""] }
         for issue in open {
             lines += ["### \(line(issue.finding.title))", "", line(issue.finding.evidence), "",
                       "Seen in \(issue.seen) of \(Diagnosis.count(issue.total, "check", "checks")), last seen \(minutes.string(from: issue.lastSeen))."
@@ -55,7 +55,7 @@ public enum Report {
         let seconds = formatter(.medium)
         let found = RecordingAnalysis.events(in: recording, directory: directory).filter(isTrouble)
         var lines = ["### \(recording.kind == .walk ? "Walk Test" : "Drop Monitor"), \(seconds.string(from: recording.start ?? .distantPast))", "",
-                     "Recorded for \(length(recording.duration)).", ""]
+                     "Recorded for \(length(RecordingAnalysis.activeTime(of: recording))).", ""]
         guard !found.isEmpty else { return lines + ["No problems."] }
         if found.count > problemLimit { lines += ["The newest \(problemLimit) of \(found.count) problems.", ""] }
         lines += ["| Start | Length | Cause |", "|---|---|---|"]
@@ -83,7 +83,7 @@ public enum Report {
             }
             let what = switch trouble.problem {
             case .patchy(let loss): "patchy, \(Diagnosis.number(loss))% of replies lost"
-            case .slow(let delay): "slow to respond, typically \(Diagnosis.number(delay)) ms"
+            case .slow(let delay): "slow to respond, typically \(Diagnosis.number(delay)) ms\(trouble.side == .internet ? " longer than from the router" : "")"
             }
             return "\(place) \(what)" + (trouble.side == .unknown ? ", cause unknown" : "")
         case .roam(let roam):

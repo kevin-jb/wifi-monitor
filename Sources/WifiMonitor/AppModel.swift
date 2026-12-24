@@ -139,14 +139,14 @@ final class AppModel {
     }
 
     private func refresh() {
-        directory = APDirectory(snapshot: snapshot, learned: saved.learnedAccessPoints)
+        directory = APDirectory(snapshot: snapshot, known: saved.knownAccessPoints, learned: saved.learnedAccessPoints)
         summaries = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements, tests: saved.tests)
         if canRecordIssues {
             let before = saved.issues
             let newest = [Recording.Kind.walk, .watch].compactMap { kind in
                 recordings.first { $0.kind == kind && !saved.tests.contains($0.id.uuidString) }
             }
-            saved.issues.record(Diagnosis(rooms: summaries, allRooms: saved.rooms, recordings: newest, unifi: snapshot, directory: directory))
+            saved.issues.record(Diagnosis(rooms: summaries, allRooms: saved.rooms, recordings: newest, unifi: snapshot, directory: directory), tests: saved.tests)
             if saved.issues != before { write() }
         }
         issues = saved.issues.states(tests: saved.tests)
@@ -202,6 +202,7 @@ final class AppModel {
     func rename(_ room: Room, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = saved.rooms.firstIndex(where: { $0.id == room.id }) else { return }
+        for issue in saved.issues.indices { saved.issues[issue].renameRoom(room.id, from: saved.rooms[index].name, to: name) }
         saved.rooms[index].name = name
         save()
     }
@@ -211,10 +212,8 @@ final class AppModel {
         saved.rooms.removeAll { $0.id == room.id }
         saved.measurements.removeAll { $0.roomID == room.id }
         // Those about other rooms too stay.
-        saved.issues.removeAll { issue in
-            guard let rooms = issue.checks.last(where: { $0.finding != nil })?.finding?.roomIDs, !rooms.isEmpty else { return false }
-            return !rooms.contains { id in saved.rooms.contains { $0.id == id } }
-        }
+        let left = Set(saved.rooms.map(\.id))
+        saved.issues.removeAll { !$0.roomIDs.isEmpty && $0.roomIDs.isDisjoint(with: left) }
         save()
     }
 
@@ -485,6 +484,11 @@ final class AppModel {
             // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
             guard console != .off, !Task.isCancelled else { return }
             snapshot = new
+            let known = new.accessPoints.map { AccessPoint(id: $0.id, name: $0.name, mac: $0.mac, bssids: $0.bssids) }
+            if known != saved.knownAccessPoints {
+                saved.knownAccessPoints = known
+                write()
+            }
             console = .connected
             canRecordIssues = true
         } catch {

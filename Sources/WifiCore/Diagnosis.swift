@@ -17,6 +17,8 @@ public struct Finding: Codable, Identifiable, Equatable, Sendable {
 
         /// Can disappear just because the Mac joined a different access point.
         var dependsOnAccessPointChoice: Bool { [.sticky, .weak, .band, .link, .slow].contains(self) }
+        /// Depends on what other rooms measured, so the verdict on a check can still change.
+        var comparesRooms: Bool { self == .slow }
         /// One finding covers every room it was seen in.
         var combinesRooms: Bool { [.dns, .crowded, .ownOverlap, .oddChannel, .internetLimit, .bufferbloat, .internetLoss].contains(self) }
     }
@@ -309,11 +311,13 @@ public struct Diagnosis {
         let usable = tested.filter { $0.rssi > -70 && $0.measurement.speed!.responsivenessRPM != nil }
         let responsiveness = usable.compactMap { $0.measurement.speed!.responsivenessRPM }
         if let rpm = Stats.median(responsiveness), rpm < 300 {
+            // A room that has improved is no sign of the problem, even if older results still are.
+            let slow = usable.filter { $0.measurement.speed!.responsivenessRPM! < 300 }
             found.append(Finding(
                 .bufferbloat, severity: .warning, title: "Calls will suffer when the connection is busy",
                 evidence: "Responsiveness under load is \(Self.number(rpm)) round trips per minute in rooms with usable signal, about \(Self.number(60_000 / rpm)) ms per round trip.",
                 suggestions: ["Turn on Smart Queues for the internet connection in UniFi, set to about 90% of your measured speeds. On connections above roughly 300 Mbps it can lower top speed on smaller gateways.",
-                              "Limit big uploads such as cloud backups during calls."], sources: usable.map { CheckSource($0.measurement) }, roomIDs: usable.map(\.id)))
+                              "Limit big uploads such as cloud backups during calls."], sources: slow.map { CheckSource($0.measurement) }, roomIDs: slow.map(\.id)))
         }
         return found + internetPath()
     }
@@ -556,7 +560,7 @@ public struct Diagnosis {
         func tested(_ room: RoomSummary) -> Bool { room.measurement.speed != nil && !room.measurement.otherRouteActive }
         func recordings(_ canTell: (Recording) -> Bool) -> [CheckSource] { self.recordings.filter(canTell).map { CheckSource($0) } }
         func watched(_ canTell: (Recording) -> Bool = { _ in true }) -> [CheckSource] {
-            recordings { $0.kind == .watch && $0.duration >= Self.conclusiveRecording && canTell($0) }
+            recordings { $0.kind == .watch && RecordingAnalysis.activeTime(of: $0) >= Self.conclusiveRecording && canTell($0) }
         }
         func radio(_ canTell: (AccessPoint, AccessPoint.Radio?) -> Bool) -> [CheckSource] {
             guard let unifi, let ap = unifi.accessPoints.first(where: { $0.id == finding.accessPointID }) else { return [] }
@@ -572,7 +576,8 @@ public struct Diagnosis {
         case .band: return measured { room in room.link.band.map { $0 != .ghz2 } ?? false || room.measurement.heard.contains { $0.ssid != nil && $0.ssid == room.link.ssid } }
         case .noise: return measured { $0.noise != nil && $0.rssi > -70 }
         case .link: return measured { ($0.measurement.gatewayPing?.sent ?? 0) > 0 }
-        case .slow: return measured { tested($0) && $0.rssi > -70 && betterAccessPoint(for: $0) == nil }
+        // It takes another room to compare with.
+        case .slow: return measured { tested($0) && rooms.filter(tested).count >= 2 && $0.rssi > -70 && betterAccessPoint(for: $0) == nil }
         case .dns: return measured { $0.measurement.dns != nil && $0.measurement.internetPing?.received != 0 }
         case .crowded, .ownOverlap: return measured { $0.link.band != nil && $0.link.bssid != nil && !$0.measurement.heard.isEmpty }
         case .oddChannel: return measured { $0.link.channel != nil }
@@ -581,7 +586,12 @@ public struct Diagnosis {
             let all = rooms.filter(tested)
             return all.count >= 2 ? all.map { CheckSource($0.measurement) } : []
         case .bufferbloat: return rooms.filter { tested($0) && $0.rssi > -70 && $0.measurement.speed?.responsivenessRPM != nil }.map { CheckSource($0.measurement) }
-        case .internetLoss: return measured { $0.measurement.internetPing != nil && ($0.measurement.gatewayPing?.received ?? 0) > 0 }
+        case .internetLoss:
+            return measured {
+                guard let out = $0.measurement.internetPing, let local = $0.measurement.gatewayPing, local.received > 0 else { return false }
+                // If both lost some, there is no telling where.
+                return out.lossPercent < 4 || local.lossPercent < 1
+            }
         case .lateRoam, .roamGap:
             return recordings { recording in
                 recording.kind == .walk && RecordingAnalysis.events(in: recording, directory: directory).contains {

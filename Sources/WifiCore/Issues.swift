@@ -71,8 +71,9 @@ public struct Issue: Codable, Equatable, Identifiable, Sendable {
 
     static let checkLimit = 50
 
-    mutating func add(_ check: Check) {
+    mutating func add(_ check: Check, tests: Set<String> = [], canChange: Bool = false) {
         if let index = checks.firstIndex(where: { $0.source.id == check.source.id }) {
+            if canChange { checks[index].finding = check.finding }
             // Names of access points may be known by now.
             if check.finding != nil, checks[index].finding != nil { checks[index].finding = check.finding }
             return
@@ -86,10 +87,29 @@ public struct Issue: Codable, Equatable, Identifiable, Sendable {
         }
         let index = checks.lastIndex { $0.source.date <= check.source.date }.map { $0 + 1 } ?? 0
         checks.insert(check, at: index)
-        // The last sighting holds the text to show, so it's never dropped.
+        // The last real sighting holds the text to show, so it's never dropped.
         while checks.count > Self.checkLimit {
-            let lastSeen = checks.lastIndex { $0.finding != nil }
+            let lastSeen = checks.lastIndex { $0.finding != nil && !tests.contains($0.source.id) }
             checks.remove(at: lastSeen == 0 ? 1 : 0)
+        }
+    }
+
+    /// Every room it was ever seen in.
+    public var roomIDs: Set<UUID> { Set(checks.flatMap { $0.finding?.roomIDs ?? [] }) }
+
+    /// Findings are kept as text, so a room's new name has to be written into them.
+    public mutating func renameRoom(_ room: UUID, from old: String, to new: String) {
+        let word = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: old) + "(?![\\p{L}\\p{N}])"
+        for index in checks.indices {
+            guard var finding = checks[index].finding, finding.roomIDs.contains(room) else { continue }
+            if finding.title.hasPrefix(old + ": ") { finding.title = new + finding.title.dropFirst(old.count) }
+            // Rooms are listed after the last "in". Elsewhere it could be an access point of that name.
+            if finding.topic.combinesRooms || finding.topic.comparesRooms,
+               let start = finding.evidence.range(of: " in ", options: .backwards)?.upperBound ?? finding.evidence.range(of: "In ", options: .anchored)?.upperBound {
+                finding.evidence.replaceSubrange(start..., with: finding.evidence[start...].replacingOccurrences(
+                    of: word, with: NSRegularExpression.escapedTemplate(for: new), options: .regularExpression))
+            }
+            checks[index].finding = finding
         }
     }
 }
@@ -140,7 +160,7 @@ extension Issue {
 
 extension Array where Element == Issue {
     /// Adds what the latest checks saw or didn't see. Running it again changes nothing.
-    public mutating func record(_ diagnosis: Diagnosis) {
+    public mutating func record(_ diagnosis: Diagnosis, tests: Set<String> = []) {
         let found = diagnosis.sightings()
         for finding in found {
             let index: Int
@@ -148,16 +168,17 @@ extension Array where Element == Issue {
                 append(Issue(id: finding.id, checks: []))
                 index = count - 1
             }
-            for source in finding.sources { self[index].add(.init(source: source, finding: finding)) }
+            for source in finding.sources { self[index].add(.init(source: source, finding: finding), tests: tests, canChange: finding.topic.comparesRooms) }
         }
         for index in indices {
             guard let first = self[index].checks.first?.source.date, let last = self[index].checks.last(where: { $0.finding != nil })?.finding else { continue }
+            let canChange = last.topic.comparesRooms
             let current = found.filter { $0.id == self[index].id }
             // Another room's latest measurement still shows it.
             if last.topic.combinesRooms, !current.isEmpty { continue }
             let seenBy = Set(current.flatMap(\.sources))
-            for source in diagnosis.sources(ableToSee: last) where source.date > first && !seenBy.contains(source) {
-                self[index].add(.init(source: source, finding: nil))
+            for source in diagnosis.sources(ableToSee: last) where (source.date > first || canChange && source.date == first) && !seenBy.contains(source) {
+                self[index].add(.init(source: source, finding: nil), tests: tests, canChange: canChange)
             }
         }
     }

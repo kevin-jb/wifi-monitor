@@ -116,6 +116,83 @@ final class IssueTests: XCTestCase {
         XCTAssertTrue(all.states(tests: []).contains { $0.needsAnswer })
     }
 
+    /// Good signal, with the given speed test and pings.
+    private func test(_ room: Room, day n: Double, down: Double? = nil, rpm: Double? = nil, lostOut: Int? = nil, lostLocal: Int = 0) -> RoomMeasurement {
+        func ping(_ lost: Int) -> PingResult { PingResult(host: "h", sent: 70, received: 70 - lost, timesMs: Array(repeating: 4, count: 70 - lost)) }
+        return RoomMeasurement(roomID: room.id, date: day(n), samples: [WifiSample(date: day(n), ssid: "Home", bssid: hall, rssi: -50, txRateMbps: 800, channel: 44, band: .ghz5)],
+                               gatewayPing: lostOut == nil ? nil : ping(lostLocal), internetPing: lostOut.map(ping),
+                               speed: down.map { SpeedResult(downMbps: $0, upMbps: 20, responsivenessRPM: rpm) })
+    }
+
+    func testAnImprovedRoomIsNoSignOfABusyConnection() throws {
+        var all = issues([test(room, day: 0, down: 400, rpm: 200), test(kitchen, day: 0.1, down: 400, rpm: 200)])
+        let index = try XCTUnwrap(all.firstIndex { $0.id == "bufferbloat" })
+        all[index].fixes = [.init(date: day(1), note: "")]
+        // The office still has its old result, so the median stays low for now.
+        let rooms = RoomSummary.latest(rooms: [room, kitchen], measurements: [test(room, day: 0, down: 400, rpm: 200), test(kitchen, day: 2, down: 400, rpm: 380)])
+        all.record(Diagnosis(rooms: rooms))
+        XCTAssertEqual(all[index].state(tests: [])?.status, .fixed)
+    }
+
+    func testSlowNeedsAnotherRoomAndFollowsIt() throws {
+        let slow = "slow-\(room.id.uuidString)"
+        func state(_ issues: [Issue]) throws -> IssueState { try XCTUnwrap(issues.first { $0.id == slow }?.state(tests: [])) }
+        let before = [test(kitchen, day: 0, down: 480), test(room, day: 0.1, down: 100)]
+        XCTAssertEqual(try state(issues(before + [test(kitchen, day: 1), test(room, day: 1.1, down: 100)])).total, 1, "nothing to compare with")
+
+        var all = issues(before)
+        all[try XCTUnwrap(all.firstIndex { $0.id == slow })].fixes = [.init(date: day(1), note: "")]
+        // The whole line got slower. The first room is held against the other's old speed only for a while.
+        let first = before + [test(room, day: 2, down: 220)]
+        all.record(Diagnosis(rooms: RoomSummary.latest(rooms: [room, kitchen], measurements: first)))
+        XCTAssertTrue(try state(all).cameBack)
+        all.record(Diagnosis(rooms: RoomSummary.latest(rooms: [room, kitchen], measurements: first + [test(kitchen, day: 2.1, down: 225)])))
+        XCTAssertEqual(try state(all).status, .fixed)
+    }
+
+    func testInternetLossIsntGoneWhenTheRouterLostAReplyToo() throws {
+        let all = issues([test(room, day: 0, lostOut: 7), test(room, day: 1, lostOut: 7, lostLocal: 1)])
+        XCTAssertEqual(try XCTUnwrap(all.first { $0.id == "internet-loss" }?.state(tests: [])).total, 1)
+        let gone = issues([test(room, day: 0, lostOut: 7), test(room, day: 1, lostOut: 0)])
+        XCTAssertTrue(try XCTUnwrap(gone.first { $0.id == "internet-loss" }?.state(tests: [])).needsAnswer)
+    }
+
+    func testSleepDoesntCountAsRecording() {
+        func watch(_ n: Double, _ minutes: [Double], connected: Bool = true) -> Recording {
+            Recording(kind: .watch, intervalSeconds: 5, points: minutes.map { m in
+                let date = day(n).addingTimeInterval(m * 60)
+                return RecordingPoint(date: date, sample: connected ? WifiSample(date: date, rssi: -50) : nil, gateway: .reply(ms: 4), internet: .reply(ms: 9))
+            })
+        }
+        var all: [Issue] = []
+        all.record(Diagnosis(rooms: [], recordings: [watch(0, [0, 0.1], connected: false)]))
+        all.record(Diagnosis(rooms: [], recordings: [watch(1, [0, 0.1, 480, 480.1])]))
+        XCTAssertEqual(all.first { $0.id == "disconnects" }?.checks.count, 1)
+        all.record(Diagnosis(rooms: [], recordings: [watch(2, Array(stride(from: 0, to: 31, by: 0.1)))]))
+        XCTAssertEqual(all.first { $0.id == "disconnects" }?.checks.count, 2)
+    }
+
+    func testAccessPointsKeepTheirNamesWithoutTheConsole() {
+        let known = [AccessPoint(id: "h", name: "Hallway", mac: "02:00:00:00:10:00", bssids: [hall, "0a:99:99:99:99:01"])]
+        let directory = APDirectory(known: known, learned: ["02:00:00:00:77:01": "Renamed since"])
+        XCTAssertEqual(directory, APDirectory(snapshot: UniFiSnapshot(date: t0, siteName: "", accessPoints: known)))
+        XCTAssertEqual(directory.identity(hall), directory.identity("0a:99:99:99:99:01"))
+    }
+
+    func testRenamingARoom() {
+        func finding(_ topic: Finding.Topic, _ title: String, _ evidence: String) -> Finding {
+            Finding(topic, severity: .info, title: title, evidence: evidence, suggestions: [], sources: [], roomIDs: [room.id])
+        }
+        func renamed(_ finding: Finding) -> [String] {
+            var issue = Issue(id: "x", checks: [.init(source: .init(id: "1", kind: .measurement, date: t0), finding: finding)])
+            issue.renameRoom(room.id, from: "Office", to: "Study $1")
+            return [issue.checks[0].finding!.title, issue.checks[0].finding!.evidence]
+        }
+        XCTAssertEqual(renamed(finding(.sticky, "Office: wrong", "While Office was available in Office.")), ["Study $1: wrong", "While Office was available in Office."])
+        XCTAssertEqual(renamed(finding(.ownOverlap, "Shared", "Hall and Office overlap, heard in Office 2, Office and Offices.")), ["Shared", "Hall and Office overlap, heard in Study $1 2, Study $1 and Offices."])
+        XCTAssertEqual(renamed(finding(.dns, "Names", "In Office, no answer.")), ["Names", "In Study $1, no answer."])
+    }
+
     func testWalkScansCountInRoomsNeverMeasured() throws {
         func walk(_ n: Double, onOffice: Bool) -> Recording {
             let m = measure(room, day: n, onOffice: onOffice)
@@ -140,6 +217,11 @@ final class IssueTests: XCTestCase {
         for n in 1...80 { issue.add(.init(source: .init(id: "\(n)", kind: .measurement, date: day(Double(n))), finding: nil)) }
         XCTAssertEqual(issue.checks.count, Issue.checkLimit)
         XCTAssertNotNil(issue.state(tests: []))
+
+        // Neither is it when a later sighting was only a test.
+        issue = Issue(id: "x", checks: [])
+        for n in 0...80 { issue.add(.init(source: .init(id: "\(n)", kind: .measurement, date: day(Double(n))), finding: n < 2 ? finding : nil), tests: ["1"]) }
+        XCTAssertNotNil(issue.state(tests: ["1"]))
     }
 
     func testFilesFromEarlierVersionsOpen() throws {
@@ -151,6 +233,7 @@ final class IssueTests: XCTestCase {
         var old = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
         old["issues"] = nil
         old["tests"] = nil
+        old["knownAccessPoints"] = nil
         old["measurements"] = (old["measurements"] as! [[String: Any]]).map { $0.filter { !["dns", "afterReconnect"].contains($0.key) } }
         let opened = try JSONDecoder().decode(SavedData.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertEqual(opened.measurements.count, data.measurements.count)

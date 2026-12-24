@@ -136,6 +136,11 @@ public enum RecordingAnalysis {
         }
     }
 
+    /// How long it really recorded, without the time the Mac slept.
+    static func activeTime(of recording: Recording) -> TimeInterval {
+        segments(of: recording).map { $0.last!.date.timeIntervalSince($0[0].date) }.reduce(0, +)
+    }
+
     /// Split where readings stopped, such as during sleep, so that a gap isn't
     /// mistaken for an outage or a roam.
     private static func segments(of recording: Recording) -> [[RecordingPoint]] {
