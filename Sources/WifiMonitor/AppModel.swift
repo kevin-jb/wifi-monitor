@@ -368,6 +368,12 @@ final class AppModel {
         refresh()
     }
 
+    /// Keeps the address and key, because another network can have a different device at
+    /// the same address. The key isn't sent until a certificate is accepted.
+    func declineCertificate() {
+        console = .failed("Not connected, because you didn't trust the certificate. Your console's address and key are still saved.")
+    }
+
     func disconnectConsole() {
         guard !isDemo else { return }
         Keychain.delete()

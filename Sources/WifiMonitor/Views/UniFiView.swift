@@ -63,7 +63,7 @@ struct UniFiView: View {
             Text(certificate.fingerprint).font(.caption.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
             HStack {
                 Button("Trust This Console") { connect(trusting: certificate.fingerprint) }.buttonStyle(.borderedProminent)
-                Button("Cancel") { model.disconnectConsole() }
+                Button("Cancel") { model.declineCertificate() }
             }
         }
     }
