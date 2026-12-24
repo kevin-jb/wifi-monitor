@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import WifiCore
 
@@ -73,8 +73,20 @@ final class AppModel {
                 canSave = false
                 errorMessage = "Your saved rooms couldn't be read, so nothing will be saved this time, to protect the file. It's in \(support.path)/WiFi Monitor/data.json."
             }
-            recordings = store.loadRecordings()
+            Task { await loadRecordings() }
         }
+        refresh()
+        // In the model, because closing the window can remove the views before the app quits.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopRecording() }
+        }
+    }
+
+    private func loadRecordings() async {
+        let loaded = await Task.detached { [store] in store.loadRecordings() }.value
+        // One made in the meantime may already be on disk too.
+        let known = Set(recordings.map(\.id) + [recording?.id].compactMap { $0 })
+        recordings += loaded.filter { !known.contains($0.id) }
         refresh()
     }
 
@@ -327,7 +339,14 @@ final class AppModel {
     }
 
     func delete(_ recording: Recording) {
-        if !isDemo { try? store.delete(recording: recording.id) }
+        if !isDemo {
+            do { try store.delete(recording: recording.id) } catch CocoaError.fileNoSuchFile {
+                // It was never saved, so there is only the list to remove it from.
+            } catch {
+                errorMessage = "Couldn't delete the recording: \(error.localizedDescription)"
+                return
+            }
+        }
         recordings.removeAll { $0.id == recording.id }
         refresh()
     }
@@ -346,14 +365,20 @@ final class AppModel {
         await refreshConsole()
     }
 
+    private struct KeyUnreadable: LocalizedError {
+        var errorDescription: String? { "The API key couldn't be saved to or read from your Mac's keychain. Paste it again, and choose Allow if macOS asks." }
+    }
+
     func refreshConsole() async {
-        guard !isDemo, console != .off, let key = Keychain.read() else { return }
+        guard !isDemo, console != .off else { return }
         let transport = ConsoleTransport(trustedFingerprint: UserDefaults.standard.string(forKey: "consoleFingerprint"))
         defer { transport.close() }
         do {
+            guard let key = Keychain.read() else { throw KeyUnreadable() }
             let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
             let new = try await UniFiClient(address: consoleAddress, apiKey: key, transport: transport).snapshot(localIP: localIP)
-            guard console != .off else { return } // Disconnected while waiting.
+            // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
+            guard console != .off, !Task.isCancelled else { return }
             snapshot = new
             console = .connected
         } catch {
@@ -362,6 +387,12 @@ final class AppModel {
             console = (error as? UntrustedCertificate).map(Console.needsTrust) ?? .failed(error.localizedDescription)
         }
         refresh()
+    }
+
+    /// Keeps the address and key, because another network can have a different device at
+    /// the same address. The key isn't sent until a certificate is accepted.
+    func declineCertificate() {
+        console = .failed("Not connected, because you didn't trust the certificate. Your console's address and key are still saved.")
     }
 
     func disconnectConsole() {

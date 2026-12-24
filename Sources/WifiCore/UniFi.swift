@@ -137,6 +137,12 @@ public struct UniFiClient: Sendable {
             accessPoints.append(Self.accessPoint(id: id, device: device, details: details ?? .null, stats: stats ?? .null))
         }
 
+        // Names tell access points apart, but UniFi names new ones after their model.
+        let sameName = Dictionary(grouping: accessPoints, by: \.name)
+        for (index, ap) in accessPoints.enumerated() where sameName[ap.name]!.count > 1 {
+            accessPoints[index].name += " (\((ap.mac ?? ap.id).suffix(5)))"
+        }
+
         var snapshot = UniFiSnapshot(date: now, siteName: site["name"].string ?? "UniFi", accessPoints: accessPoints)
         if let localIP, let clients = try? await list("sites/\(siteID)/clients") {
             snapshot.thisMacAccessPointID = clients.first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string
@@ -281,7 +287,9 @@ public struct APDirectory: Equatable, Sendable {
             }
         }
         ambiguous.forEach { byHardware[$0] = nil }
-        byBSSID = learned
+        // A learned name that UniFi no longer lists is from before a rename.
+        let current = snapshot.map { Set($0.accessPoints.map(\.name)) }
+        byBSSID = learned.filter { current?.contains($0.value) ?? true }
         for ap in snapshot?.accessPoints ?? [] { ap.bssids.forEach { byBSSID[$0] = ap.name } }
     }
 

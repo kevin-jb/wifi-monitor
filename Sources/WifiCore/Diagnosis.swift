@@ -144,16 +144,16 @@ public struct Diagnosis {
             }
         }
 
-        var found = crowded.sorted { ($0.key.band.rawValue, $0.key.channel) < ($1.key.band.rawValue, $1.key.channel) }.map { key, value in
+        var found = crowded.sorted { ($0.key.band.rawValue, $0.key.channel, $0.key.width) < ($1.key.band.rawValue, $1.key.channel, $1.key.width) }.map { key, value in
             Finding(
-                id: "crowded-\(key.band.rawValue)-\(key.channel)", severity: .warning,
+                id: "crowded-\(key.band.rawValue)-\(key.channel)-\(key.width)", severity: .warning,
                 title: "Channel \(key.channel) (\(key.band.rawValue)) is crowded",
                 evidence: "Up to \(value.most) neighbouring access points overlap it in \(Self.list(value.rooms)).",
                 suggestions: key.band == .ghz2
                     ? ["Use 2.4 GHz only on channels 1, 6 or 11, at 20 MHz width. Pick whichever has the fewest strong neighbours.",
                        "Move devices that support it to 5 or 6 GHz."]
                     : [key.width > 40 ? "Reduce channel width from \(key.width) to 40 MHz. Peak speed drops, but there are more clear channels to choose from."
-                                      : "Move to another 5 GHz channel.",
+                                      : "Move to another \(key.band.rawValue) channel.",
                        "Run a channel scan in UniFi (Radios or Wi-Fi AI, depending on version) and pick a quieter channel."])
         }
         found += ownOverlap.sorted { $0.key < $1.key }.map { id, value in

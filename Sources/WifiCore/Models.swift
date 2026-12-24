@@ -160,9 +160,10 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
         self.roomID = roomID
     }
 
-    /// The router didn't answer and nothing beyond it did either. If the internet
-    /// replied, the router is merely ignoring pings or macOS is blocking them.
-    public var routerLost: Bool { gateway == .lost && internet.ms == nil }
+    /// Neither the router nor anything beyond it answered. If the internet replied,
+    /// the router is merely ignoring pings or macOS is blocking them. The router isn't
+    /// pinged when the Mac has no address for it, which is an outage too.
+    public var routerLost: Bool { gateway.ms == nil && internet.ms == nil && (gateway == .lost || internet == .lost) }
 }
 
 /// The access points heard from one room during a walk.

@@ -60,7 +60,13 @@ final class DiagnosisTests: XCTestCase {
         let single = (0..<3).map { HeardNetwork(ssid: "N\($0)", bssid: "1\($0):22:33:44:55:0\($0)", rssi: -60, channel: 36, band: .ghz5, widthMHz: 80) }
         XCTAssertEqual(ids([summary(heard: single)]), [])
         let several = (0..<3).map { HeardNetwork(ssid: "N\($0)", bssid: "10:2\($0):33:44:55:00", rssi: -60, channel: 36, band: .ghz5, widthMHz: 80) }
-        XCTAssertEqual(ids([summary(heard: several)]), ["crowded-5 GHz-44"])
+        XCTAssertEqual(ids([summary(heard: several), summary(width: 40, heard: several)]), ["crowded-5 GHz-44-40", "crowded-5 GHz-44-80"])
+    }
+
+    func testCrowdedChannelAdviceNamesItsBand() {
+        let several = (0..<3).map { HeardNetwork(ssid: "N", bssid: "10:2\($0):33:44:55:00", rssi: -60, channel: 37, band: .ghz6, widthMHz: 20) }
+        let found = Diagnosis(rooms: [summary(channel: 37, band: .ghz6, width: 20, heard: several)]).findings()
+        XCTAssertEqual(found.first?.suggestions.first, "Move to another 6 GHz channel.")
     }
 
     func testOwnAccessPointsOverlap() {
@@ -98,7 +104,7 @@ final class DiagnosisTests: XCTestCase {
         XCTAssertEqual(rooms.first?.grade, .good)
         XCTAssertEqual(rooms.last?.grade, .poor)
         let found = ids(rooms, recordings: [DemoData.walk(rooms: data.rooms)], unifi: DemoData.snapshot)
-        for expected in ["sticky", "weak", "band", "late-roam", "roam-gap", "crowded-2.4 GHz-6", "mesh-ap-office"] {
+        for expected in ["sticky", "weak", "band", "late-roam", "roam-gap", "crowded-2.4 GHz-6-20", "mesh-ap-office"] {
             XCTAssertTrue(found.contains(expected), "missing \(expected) in \(found)")
         }
         let report = Report.markdown(rooms: rooms, findings: Diagnosis(rooms: rooms).findings(), directory: APDirectory(snapshot: DemoData.snapshot))
@@ -171,6 +177,11 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(events([point(0, gateway: .lost), point(1, gateway: .lost)]), [], "the internet answered, so the router is only ignoring pings")
     }
 
+    func testOutageWithoutARouterAddress() {
+        XCTAssertEqual(events([point(0), point(1, gateway: .notRun, internet: .lost), point(2, gateway: .notRun, internet: .lost), point(3)]), [.routerUnreachable])
+        XCTAssertEqual(events([point(0), point(1, gateway: .notRun, internet: .notRun), point(2, gateway: .notRun, internet: .notRun)]), [], "a scan pauses both tests")
+    }
+
     func testSleepIsNotAnOutageOrRoam() {
         XCTAssertEqual(events([point(0), point(3600, bssid: office)]), [])
     }
@@ -190,6 +201,7 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.loadRecordings(), [walk])
         try store.delete(recording: walk.id)
         XCTAssertEqual(store.loadRecordings(), [])
+        XCTAssertThrowsError(try store.delete(recording: walk.id)) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileNoSuchFile) }
         try Data("{".utf8).write(to: folder.appendingPathComponent("data.json"))
         XCTAssertThrowsError(try store.load())
     }
