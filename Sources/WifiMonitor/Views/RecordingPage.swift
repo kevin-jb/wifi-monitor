@@ -15,7 +15,7 @@ struct RecordingPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
                     Text(kind == .walk
-                         ? "Press Start, then walk slowly through the house with your Mac open. Tap a room's name as you enter it."
+                         ? "Press Start, then walk slowly through the house with your Mac open. Click a room's name as you enter it, so the results show each room."
                          : "Leave this running while you work, or overnight with the lid open. It notes every drop and whether Wi-Fi or your internet service caused it.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
@@ -25,7 +25,7 @@ struct RecordingPage: View {
                         Button("Start") { model.startRecording(kind) }.buttonStyle(.borderedProminent).disabled(model.isBusy || model.isDemo)
                     }
                 }
-                if active != nil, kind == .walk, !model.saved.rooms.isEmpty { roomPicker }
+                if kind == .walk { roomPicker }
                 if let shown = active ?? past.first(where: { $0.id == selection }) ?? past.first {
                     if active == nil { chooser(shown) }
                     RecordingDetail(recording: shown)
@@ -38,14 +38,23 @@ struct RecordingPage: View {
         }
     }
 
-    private var roomPicker: some View {
-        ScrollView(.horizontal) {
-            HStack {
-                ForEach(model.saved.rooms) { room in
-                    Toggle(room.name, isOn: Binding(get: { model.walkRoom == room.id }, set: { model.walkRoom = $0 ? room.id : nil }))
+    @ViewBuilder private var roomPicker: some View {
+        if model.saved.rooms.isEmpty {
+            Notice(text: "Add your rooms on the Rooms page first, so that you can mark where you are.", symbol: "house")
+        } else {
+            Card {
+                Text(active == nil ? "Where will you start?" : "Where are you now?").font(.headline)
+                // Wraps, so that no room is hidden off to the side while you walk.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], spacing: 8) {
+                    ForEach(model.saved.rooms) { room in
+                        Toggle(isOn: Binding(get: { model.walkRoom == room.id }, set: { model.walkRoom = $0 ? room.id : nil })) {
+                            Text(room.name).lineLimit(1).frame(maxWidth: .infinity)
+                        }
                         .toggleStyle(.button).controlSize(.large)
+                    }
                 }
             }
+            .disabled(model.isDemo)
         }
     }
 
@@ -65,6 +74,11 @@ private struct RecordingDetail: View {
     var recording: Recording
 
     var body: some View {
+        let rooms = Dictionary(uniqueKeysWithValues: model.saved.rooms.map { ($0.id, $0.name) })
+        let visits = RecordingAnalysis.visits(in: recording).compactMap { visit in
+            rooms[visit.roomID].map { SignalChart.Visit(room: $0, start: visit.start, end: visit.end) }
+        }
+        let signals = RecordingAnalysis.roomSignals(in: recording).filter { rooms[$0.roomID] != nil }
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
         let delays = recording.points.compactMap(\.gateway.ms)
         let weakest = recording.points.compactMap { $0.sample?.rssi }.min()
@@ -77,7 +91,29 @@ private struct RecordingDetail: View {
                 Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
             }
             InfoTitle("Signal", help: MeasureHelp.signalChart).font(.headline)
-            SignalChart(points: recording.points, events: events, directory: model.directory).frame(height: 260)
+            SignalChart(points: recording.points, events: events, visits: visits, directory: model.directory).frame(height: 260)
+        }
+        if !signals.isEmpty {
+            Card {
+                InfoTitle("Room by room", help: MeasureHelp.roomByRoom).font(.headline)
+                Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Room")
+                        Text("Typical signal")
+                        Text("Weakest")
+                        Text("Access point")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    ForEach(signals) { signal in
+                        GridRow {
+                            Text(rooms[signal.roomID] ?? "")
+                            reading(signal.typical)
+                            reading(signal.weakest)
+                            Text(accessPoints(signal)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
         }
         Card {
             Text("What happened").font(.headline)
@@ -94,6 +130,15 @@ private struct RecordingDetail: View {
             }
             if events.count > 100 { Notice(text: "Showing the latest 100 of \(events.count).") }
         }
+    }
+
+    private func reading(_ rssi: Int?) -> some View {
+        Text(rssi.map { "\($0) dBm" } ?? "No Wi-Fi").monospacedDigit().foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .secondary)
+    }
+
+    /// One access point can have several BSSIDs, so repeated names are dropped.
+    private func accessPoints(_ signal: RoomSignal) -> String {
+        signal.bssids.map(model.directory.label).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", then ")
     }
 
     private func isTrouble(_ event: RecordingEvent) -> Bool {

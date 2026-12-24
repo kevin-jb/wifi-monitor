@@ -22,6 +22,7 @@ enum MeasureHelp {
     // Recordings
     static let length = "The time from the first reading to the last."
     static let weakestSignal = "The lowest signal in this recording. Below -72 dBm is poor. The chart shows when it happened."
+    static let roomByRoom = "The signal while each room was selected, in the order you first entered them. If a room used more than one access point, your Mac switched while you were there."
     static let slowestDelay = "The slowest 5% of replies from your router took longer than this. If it's far above the typical delay, the connection stalls now and then, which you notice in calls."
     static let signalChart = "Signal strength over time. Higher is stronger. The background shows what is good (green), fair (yellow) and poor (red). Each line colour is a different access point."
 

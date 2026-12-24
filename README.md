@@ -40,7 +40,7 @@ macOS may ask again after you rebuild, because the app is signed for your Mac on
 ## Find a problem
 
 1. **Rooms.** Add your rooms. Take the Mac to each one, put it where you normally use it, and press Measure. Start in the room with the router, which gives the others something to compare with. Each takes up to a minute with the speed test, about 20 seconds without.
-2. **Walk Test.** Press Start and walk slowly through the house. It shows where your Mac switches access points and whether it holds on to a distant one too long.
+2. **Walk Test.** Press Start and walk slowly through the house, clicking each room's name as you enter it. It shows the signal in each room, where your Mac switches access points and whether it holds on to a distant one too long.
 3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and whether Wi-Fi or your internet service caused it.
 4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, then measure the same rooms again.
 

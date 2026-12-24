@@ -181,4 +181,25 @@ final class StoreTests: XCTestCase {
         try Data("{".utf8).write(to: folder.appendingPathComponent("data.json"))
         XCTAssertThrowsError(try store.load())
     }
+
+    func testWalkIsSplitByRoom() {
+        let kitchen = UUID(), bedroom = UUID(), start = Date(timeIntervalSince1970: 0)
+        func at(_ second: Double) -> Date { start.addingTimeInterval(second) }
+        let steps: [(room: UUID?, rssi: Int?, bssid: String)] = [
+            (nil, -40, hall), (kitchen, -50, hall), (kitchen, -60, hall), (bedroom, -70, hall), (bedroom, -52, office),
+            (nil, -45, office), (kitchen, -55, office), (kitchen, nil, office),
+        ]
+        let walk = Recording(kind: .walk, intervalSeconds: 1, points: steps.enumerated().map { i, step in
+            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { WifiSample(date: at(Double(i)), bssid: step.bssid, rssi: $0) }, roomID: step.room)
+        })
+        XCTAssertEqual(RecordingAnalysis.visits(in: walk), [
+            RoomVisit(roomID: kitchen, start: at(1), end: at(3)),
+            RoomVisit(roomID: bedroom, start: at(3), end: at(5)),
+            RoomVisit(roomID: kitchen, start: at(6), end: at(7)),
+        ])
+        XCTAssertEqual(RecordingAnalysis.roomSignals(in: walk), [
+            RoomSignal(roomID: kitchen, typical: -55, weakest: -60, bssids: [hall, office]),
+            RoomSignal(roomID: bedroom, typical: -61, weakest: -70, bssids: [hall, office]),
+        ])
+    }
 }

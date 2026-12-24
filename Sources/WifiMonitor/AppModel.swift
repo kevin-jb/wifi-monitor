@@ -217,7 +217,6 @@ final class AppModel {
             return
         }
         let interval = kind == .walk ? 1.0 : 5.0
-        walkRoom = nil
         recording = Recording(kind: kind, intervalSeconds: interval)
         // Keeps the Mac from idling to sleep mid-recording. The display may still sleep.
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
@@ -229,7 +228,7 @@ final class AppModel {
                 let gateway = Route.current(interface: interface).gateway
                 async let router = NetworkTests.probe(gateway, interface: interface)
                 async let internet = NetworkTests.probe(NetworkTests.internetHost, interface: interface)
-                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: walkRoom)
+                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: kind == .walk ? walkRoom : nil)
                 if Task.isCancelled { break }
                 recording?.points.append(point)
                 if let recording, recording.points.count % 60 == 0 { persist(recording) }
@@ -242,6 +241,7 @@ final class AppModel {
         recordTask?.cancel()
         guard let finished = recording else { return }
         recording = nil
+        walkRoom = nil
         guard finished.points.count > 1 else { return }
         persist(finished)
         recordings.insert(finished, at: 0)

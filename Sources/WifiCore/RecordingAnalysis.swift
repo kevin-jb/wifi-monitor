@@ -38,7 +38,49 @@ public struct RecordingEvent: Identifiable, Equatable, Sendable {
     public var duration: TimeInterval { end.timeIntervalSince(start) }
 }
 
+/// An unbroken stretch of a walk spent in one room.
+public struct RoomVisit: Equatable, Sendable {
+    public var roomID: UUID
+    public var start: Date
+    public var end: Date
+}
+
+/// All of a walk's readings in one room, however often it was entered.
+public struct RoomSignal: Identifiable, Equatable, Sendable {
+    public var roomID: UUID
+    /// Nil if Wi-Fi was never connected there.
+    public var typical: Int?
+    public var weakest: Int?
+    /// In the order used.
+    public var bssids: [String]
+
+    public var id: UUID { roomID }
+}
+
 public enum RecordingAnalysis {
+    public static func visits(in recording: Recording) -> [RoomVisit] {
+        var visits: [RoomVisit] = [], previous: UUID?
+        for point in recording.points {
+            // A visit lasts until the next room is chosen.
+            if let previous, !visits.isEmpty, previous == visits[visits.count - 1].roomID { visits[visits.count - 1].end = point.date }
+            if let room = point.roomID, room != previous { visits.append(RoomVisit(roomID: room, start: point.date, end: point.date)) }
+            previous = point.roomID
+        }
+        return visits
+    }
+
+    /// In the order first visited.
+    public static func roomSignals(in recording: Recording) -> [RoomSignal] {
+        let samples = Dictionary(grouping: recording.points.filter { $0.roomID != nil }, by: { $0.roomID! })
+            .mapValues { $0.compactMap(\.sample) }
+        var seen: Set<UUID> = []
+        return recording.points.compactMap(\.roomID).filter { seen.insert($0).inserted }.map { room in
+            let here = samples[room] ?? []
+            return RoomSignal(roomID: room, typical: Stats.median(here.map(\.rssi)), weakest: here.map(\.rssi).min(),
+                              bssids: here.compactMap(\.bssid).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
+        }
+    }
+
     public static func events(in recording: Recording, directory: APDirectory = APDirectory()) -> [RecordingEvent] {
         // Split where readings stopped, such as during sleep, so that a gap isn't
         // mistaken for an outage or a roam.
