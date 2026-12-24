@@ -104,7 +104,8 @@ private struct RecordingDetail: View {
         case .roam: "arrow.left.arrow.right"
         case .disconnected: "wifi.slash"
         case .routerUnreachable: "wifi.exclamationmark"
-        case .internetDown: "globe.badge.chevron.backward"
+        case .internetDown: "globe"
+        case .unexplainedOutage: "questionmark.circle"
         }
     }
 
@@ -114,6 +115,7 @@ private struct RecordingDetail: View {
         case .disconnected: return "Wi-Fi disconnected for about \(length)"
         case .routerUnreachable: return "Router stopped answering for about \(length)" + (event.rssi.map { " at \($0) dBm" } ?? "")
         case .internetDown: return "Internet down for about \(length) while Wi-Fi worked"
+        case .unexplainedOutage: return "Connection lost for about \(length), cause unknown"
         case .roam(let roam):
             guard roam.betweenAccessPoints else { return "Changed band on \(model.directory.label(roam.to)), \(roam.rssiBefore) to \(roam.rssiAfter) dBm" }
             return "Switched from \(model.directory.label(roam.from)) to \(model.directory.label(roam.to)), \(roam.rssiBefore) to \(roam.rssiAfter) dBm"

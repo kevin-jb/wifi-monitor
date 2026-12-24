@@ -152,7 +152,10 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(events([point(0), point(1, gateway: .lost, internet: .lost), point(2, gateway: .lost, internet: .lost), point(3)]), [.routerUnreachable])
         XCTAssertEqual(events([point(0), point(1, internet: .lost), point(2, internet: .lost)]), [.internetDown])
         XCTAssertEqual(events([point(0), point(1, bssid: nil, gateway: .notRun, internet: .notRun), point(2)]), [.disconnected])
-        XCTAssertEqual(events([point(0, gateway: .notRun, internet: .lost), point(1, gateway: .notRun, internet: .lost)]), [], "unknown router state proves nothing")
+        for silent in [Probe.notRun, .lost] {
+            XCTAssertEqual(events([point(0, gateway: silent), point(1, gateway: silent, internet: .lost), point(2, gateway: silent, internet: .lost)]),
+                           [.unexplainedOutage], "a router that never answers can't be blamed")
+        }
         XCTAssertEqual(events([point(0, gateway: .lost), point(1, gateway: .lost)]), [], "the internet answered, so the router is only ignoring pings")
     }
 

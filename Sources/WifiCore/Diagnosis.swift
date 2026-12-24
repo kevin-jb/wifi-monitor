@@ -255,7 +255,7 @@ public struct Diagnosis {
 
     private func recorded() -> [Finding] {
         var late: [RecordingEvent.Roam] = [], gaps = 0, bouncing = 0
-        var disconnects: [RecordingEvent] = [], router: [RecordingEvent] = [], internet: [RecordingEvent] = []
+        var disconnects: [RecordingEvent] = [], router: [RecordingEvent] = [], internet: [RecordingEvent] = [], unexplained: [RecordingEvent] = []
         for recording in recordings {
             var recent: [Date] = []
             for event in RecordingAnalysis.events(in: recording, directory: directory) {
@@ -271,6 +271,7 @@ public struct Diagnosis {
                 case .disconnected: disconnects.append(event)
                 case .routerUnreachable: router.append(event)
                 case .internetDown: internet.append(event)
+                case .unexplainedOutage: unexplained.append(event)
                 }
             }
         }
@@ -319,6 +320,13 @@ public struct Diagnosis {
                 id: "internet-drops", severity: .critical, title: "Your internet service dropped out",
                 evidence: Self.outageText(internet) + " Your router kept answering, so Wi-Fi was working.",
                 suggestions: ["Restart the modem and check its cables.", "If it continues, send your provider the exact times from the drop monitor."]))
+        }
+        if !unexplained.isEmpty {
+            found.append(Finding(
+                id: "unexplained-drops", severity: .critical, title: "Your connection dropped, cause unknown",
+                evidence: Self.outageText(unexplained) + " Your router never answers pings, so the app can't tell Wi-Fi from internet trouble.",
+                suggestions: ["Allow WiFi Monitor under System Settings > Privacy & Security > Local Network, then record again.",
+                              "If it's already allowed, let the router answer pings from your home network."]))
         }
         return found
     }

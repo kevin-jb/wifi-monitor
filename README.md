@@ -1,0 +1,75 @@
+# WiFi Monitor
+
+A Mac app that measures your Wi-Fi room by room, finds out what's wrong, and suggests what to try. It never changes a setting on your Mac or your network.
+
+## Build and open it
+
+You need macOS 14 or later and Apple's developer tools. Install them once:
+
+```bash
+xcode-select --install
+```
+
+Build the app:
+
+```bash
+./scripts/build-app.sh
+```
+
+Open it:
+
+```bash
+open "build/WiFi Monitor.app"
+```
+
+To look around with made-up data first:
+
+```bash
+open -n "build/WiFi Monitor.app" --args --demo
+```
+
+macOS asks for up to two permissions:
+
+| Permission | Why |
+|---|---|
+| Location | macOS hides network and access point names from apps without it. The app never reads your location. |
+| Local Network | Measuring delay to your router, and reading from your UniFi console. |
+
+macOS may ask again after you rebuild, because the app is signed for your Mac only. If you have an Apple Development certificate, set `SIGN_IDENTITY` to its name when you build.
+
+## Find a problem
+
+1. **Rooms.** Add your rooms. Take the Mac to each one, put it where you normally use it, and press Measure. Start in the room with the router, which gives the others something to compare with. Each takes up to a minute with the speed test, about 20 seconds without.
+2. **Walk Test.** Press Start and walk slowly through the house. It shows where your Mac switches access points and whether it holds on to a distant one too long.
+3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and whether Wi-Fi or your internet service caused it.
+4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, then measure the same rooms again.
+
+The speed test is Apple's `networkQuality`. It can use several hundred megabytes per room on a fast connection.
+
+## Connect UniFi
+
+Create an API key on your console under **Settings > Control Plane > Integrations** (menu names vary by version). Enter it with the console's local address on the UniFi page.
+
+- **Read-only:** the app's connection to UniFi can only send `GET` requests, so it can't change anything. The key itself has the rights of the admin who created it. If your console lets a view-only admin create keys, use one.
+- **Where the key goes:** your Mac's keychain, and only to your console over HTTPS.
+- **Certificate:** consoles make their own, so the app shows its fingerprint and asks you once. After that it accepts only that certificate.
+- **What you get:** access point names, channels, retry rates and which access point your Mac is on come from Ubiquiti's official API. Airtime use, transmit power and mesh status come from older endpoints that Ubiquiti doesn't document for API keys. If your console refuses them, the app says so and carries on without them.
+
+## How results are judged
+
+| Measure | Good | Fair | Poor |
+|---|---|---|---|
+| Signal | -65 dBm or better | -66 to -72 dBm | below -72 dBm |
+| Room score | 80 or more | 60 to 79 | below 60 |
+
+The score combines signal (45%), stability to the router (35%) and download speed compared with your best room (20%). The thresholds behind each suggestion are in `Sources/WifiCore/Diagnosis.swift`.
+
+Results describe your Mac. Phones and smart home devices usually have weaker radios, so a room that is only fair here may be poor for them.
+
+## Your data
+
+Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` and Apple's speed test servers. Exported reports leave out IP addresses and neighbours' network names.
+
+## Development
+
+`Sources/WifiCore` holds the analysis and has no Apple-only code, so `swift test` also runs on Linux. `Sources/WifiMonitor` is the Mac app.

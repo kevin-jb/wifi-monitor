@@ -22,6 +22,9 @@ public struct RecordingEvent: Identifiable, Equatable, Sendable {
         case routerUnreachable
         /// The router answered but the internet did not.
         case internetDown
+        /// The internet did not answer, and the router never answers pings on this
+        /// network, so there is no telling which side failed.
+        case unexplainedOutage
     }
 
     public var kind: Kind
@@ -48,8 +51,9 @@ public enum RecordingAnalysis {
                 segments.append([point])
             }
         }
+        let routerAnswers = recording.points.contains { $0.gateway.ms != nil }
         return segments
-            .flatMap { roams(in: $0, directory: directory) + outages(in: $0, interval: recording.intervalSeconds) }
+            .flatMap { roams(in: $0, directory: directory) + outages(in: $0, interval: recording.intervalSeconds, routerAnswers: routerAnswers) }
             .sorted { $0.start < $1.start }
     }
 
@@ -70,9 +74,10 @@ public enum RecordingAnalysis {
         }
     }
 
-    private static func outages(in points: [RecordingPoint], interval: Double) -> [RecordingEvent] {
+    private static func outages(in points: [RecordingPoint], interval: Double, routerAnswers: Bool) -> [RecordingEvent] {
         func state(_ p: RecordingPoint) -> RecordingEvent.Kind? {
             if p.sample == nil { return .disconnected }
+            guard routerAnswers else { return p.internet == .lost ? .unexplainedOutage : nil }
             if p.routerLost { return .routerUnreachable }
             if p.internet == .lost, p.gateway.ms != nil { return .internetDown }
             return nil
