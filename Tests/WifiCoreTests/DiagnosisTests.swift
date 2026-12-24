@@ -107,7 +107,9 @@ final class DiagnosisTests: XCTestCase {
         for expected in ["sticky", "weak", "band", "late-roam", "roam-gap", "crowded-2.4 GHz-6-20", "mesh-ap-office"] {
             XCTAssertTrue(found.contains(expected), "missing \(expected) in \(found)")
         }
-        let report = Report.markdown(rooms: rooms, findings: Diagnosis(rooms: rooms).findings(), directory: APDirectory(snapshot: DemoData.snapshot))
+        var issues: [Issue] = []
+        issues.record(Diagnosis(rooms: rooms))
+        let report = Report.markdown(rooms: rooms, issues: issues.states(tests: []), recordings: [DemoData.walk(rooms: data.rooms)], directory: APDirectory(snapshot: DemoData.snapshot))
         XCTAssertTrue(report.contains("| Garage |"))
         XCTAssertFalse(report.contains(hall))
         XCTAssertFalse(report.contains("Neighbour"))
