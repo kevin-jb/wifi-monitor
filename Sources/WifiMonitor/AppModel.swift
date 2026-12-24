@@ -255,16 +255,28 @@ final class AppModel {
 
         async let gateway = pingIfKnown(route.gateway, interface)
         async let internet = pingIfKnown(NetworkTests.internetHost, interface)
+        async let secondInternet = pingIfKnown(NetworkTests.secondInternetHost, interface)
+        async let names = lookUpNames(route, interface)
         for _ in 0..<15 {
             if let sample = await WifiReader.sample() { result.samples.append(sample) }
             try await Task.sleep(for: .seconds(1))
         }
         result.gatewayPing = try await gateway
-        result.internetPing = try await internet
+        // The better one, because the other's loss is that server's own trouble.
+        result.internetPing = try await [internet, secondInternet].compactMap { $0 }.min { $0.lossPercent < $1.lossPercent }
+        result.dns = await names
         guard !result.samples.isEmpty else { throw NotConnected() }
 
         if route.gateway == nil { result.problems.append("Your router's address wasn't found, so delay to it wasn't tested.") }
-        if result.gatewayPing?.received == 0, (result.internetPing?.received ?? 0) > 0 {
+        var internetWorks = (result.internetPing?.received ?? 0) > 0
+        if result.internetPing?.received == 0, await NetworkTests.web(interface: interface).ms != nil {
+            internetWorks = true
+            result.internetPing = nil
+            result.problems.append("This network blocks pings to the internet, so loss there wasn't tested. Web connections work.")
+        }
+        // If the router is silent too, macOS may be blocking the local network, where DNS usually is.
+        if result.dns?.received == 0, (result.gatewayPing?.received ?? 0) == 0 { result.dns = nil }
+        if result.gatewayPing?.received == 0, internetWorks {
             // The router is clearly working, so total loss says nothing about Wi-Fi.
             result.gatewayPing = nil
             result.problems.append("Your router didn't answer pings although the internet did. Allow WiFi Monitor under System Settings > Privacy & Security > Local Network. If it's already allowed, your router ignores pings.")
@@ -291,6 +303,18 @@ final class AppModel {
     private func pingIfKnown(_ host: String?, _ interface: String) async throws -> PingResult? {
         guard let host else { return nil }
         return try await NetworkTests.ping(host, interface: interface, count: 70)
+    }
+
+    /// Three lookups, spread out a little. Nil if none could be tried.
+    private func lookUpNames(_ route: Route, _ interface: String) async -> PingResult? {
+        var tried: [Probe] = []
+        for _ in 0..<3 {
+            let result = await NetworkTests.lookup(route, interface: interface)
+            if result != .notRun { tried.append(result) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let times = tried.compactMap(\.ms)
+        return tried.isEmpty ? nil : PingResult(host: "DNS", sent: tried.count, received: times.count, timesMs: times)
     }
 
     private func learnAccessPoint(from result: RoomMeasurement, now: WifiSample?) {
@@ -338,6 +362,7 @@ final class AppModel {
         recordTask = Task {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             var visit: (room: UUID, since: Date, scanned: Bool)?
+            var routerAnswered = false
             while !Task.isCancelled {
                 let began = Date()
                 let room = kind == .walk ? walkRoom : nil
@@ -345,10 +370,19 @@ final class AppModel {
                 // A scan takes the radio off its channel, so lost replies would mean nothing.
                 let isQuiet = isScanning
                 // Read each time, because the router can change when Wi-Fi reconnects.
-                let gateway = Route.current(interface: interface).gateway
-                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(gateway, interface: interface)
+                let route = Route.current(interface: interface)
+                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(route.gateway, interface: interface)
                 async let internet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.internetHost, interface: interface)
-                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room)
+                async let secondInternet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.secondInternetHost, interface: interface)
+                async let names: Probe? = kind == .walk ? nil : isQuiet ? .notRun : NetworkTests.lookup(route, interface: interface)
+                var point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room, secondInternet: secondInternet)
+                if point.gateway.ms != nil { routerAnswered = true }
+                // On a walk, a router that has just gone silent explains it. Trying more would
+                // only slow down the readings around a switch of access points.
+                if point.internetLost, kind == .watch || point.gateway.ms != nil || !routerAnswered {
+                    point.web = await NetworkTests.web(interface: interface)
+                }
+                point.dns = await names
                 if Task.isCancelled { break }
                 recording?.points.append(point)
                 if let current = visit, current.room == walkRoom {

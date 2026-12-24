@@ -17,7 +17,7 @@ struct RecordingPage: View {
                 HStack(alignment: .top) {
                     Text(kind == .walk
                          ? "Press Start, then carry your open Mac from room to room. Click a room's name as you enter it and stay until the app says to move on, about 40 seconds."
-                         : "Leave this running while you work, or overnight with the lid open. It notes every drop and whether Wi-Fi or your internet service caused it.")
+                         : "Leave this running while you work, or overnight with the lid open. It notes every drop, every stretch when the connection was slow or patchy, and whether Wi-Fi or your internet service caused it.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     if active != nil {
@@ -70,6 +70,9 @@ struct RecordingPage: View {
                 .confirmationDialog("Delete this recording?", isPresented: $deleting) {
                     Button("Delete", role: .destructive) { model.delete(shown) }
                 }
+            Toggle("Test", isOn: Binding(get: { model.isTest(shown.id.uuidString) }, set: { model.setTest(shown.id.uuidString, $0) }))
+                .toggleStyle(.checkbox)
+                .help("A test is ignored for suggestions, until you clear the mark.")
         }
     }
 }
@@ -107,7 +110,7 @@ private struct RecordingDetail: View {
         }
         Card {
             Text("What happened").font(.headline)
-            if events.isEmpty { Text("No drops or switches.").foregroundStyle(.secondary) }
+            if events.isEmpty { Text(recording.kind == .walk ? "No drops or switches." : "No drops or switches, and no slow or patchy stretches.").foregroundStyle(.secondary) }
             // The newest matter most, and a bad night can hold hundreds.
             ForEach(events.suffix(100).reversed()) { event in
                 HStack(alignment: .firstTextBaseline) {
@@ -134,6 +137,8 @@ private struct RecordingDetail: View {
         case .routerUnreachable: "wifi.exclamationmark"
         case .internetDown: "globe"
         case .unexplainedOutage: "questionmark.circle"
+        case .namesFailing: "text.magnifyingglass"
+        case .degraded(let degraded): if case .slow = degraded.problem { "hourglass" } else { "waveform.path.ecg" }
         }
     }
 
@@ -144,6 +149,14 @@ private struct RecordingDetail: View {
         case .routerUnreachable: return "Router stopped answering for about \(length)" + (event.rssi.map { " at \($0.dBm)" } ?? "")
         case .internetDown: return "Internet down for about \(length) while Wi-Fi worked"
         case .unexplainedOutage: return "Connection lost for about \(length), cause unknown"
+        case .namesFailing: return "Looking up website names failed for about \(length) while the internet worked"
+        case .degraded(let degraded):
+            let connection = degraded.side == .wifi ? "Wi-Fi" : degraded.side == .internet ? "internet" : "connection"
+            let minutes = format((event.duration / 60).rounded(), "min"), cause = degraded.side == .unknown ? ", cause unknown" : ""
+            switch degraded.problem {
+            case .patchy(let loss): return "Patchy \(connection) for about \(minutes): \(format(loss, "%")) of replies lost\(cause)"
+            case .slow(let delay): return "Slow \(connection) for about \(minutes): replies typically took \(format(delay, "ms"))" + (degraded.side == .internet ? " longer than from your router" : "") + cause
+            }
         case .roam(let roam):
             guard roam.betweenAccessPoints else { return "Changed band on \(model.directory.label(roam.to)), \(roam.rssiBefore.signed) to \(roam.rssiAfter.dBm)" }
             return "Switched from \(model.directory.label(roam.from)) to \(model.directory.label(roam.to)), \(roam.rssiBefore.signed) to \(roam.rssiAfter.dBm)"

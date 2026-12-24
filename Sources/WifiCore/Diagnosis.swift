@@ -334,7 +334,8 @@ public struct Diagnosis {
     // MARK: Looking up names
 
     private func names() -> [Finding] {
-        let bad = rooms.filter { $0.measurement.dns?.received == 0 && ($0.measurement.internetPing?.received ?? 0) > 0 }
+        // Nil if the network blocks pings although the internet works.
+        let bad = rooms.filter { $0.measurement.dns?.received == 0 && $0.measurement.internetPing?.received != 0 }
         guard !bad.isEmpty else { return [] }
         return [Finding(
             .dns, severity: .critical, title: "Internet works, but looking up website names fails",
@@ -348,7 +349,9 @@ public struct Diagnosis {
 
     private func recorded(_ recording: Recording) -> [Finding] {
         var late: [RecordingEvent.Roam] = [], gaps = 0, bouncing = 0
-        var disconnects: [RecordingEvent] = [], router: [RecordingEvent] = [], internet: [RecordingEvent] = [], unexplained: [RecordingEvent] = []
+        var disconnects: [RecordingEvent] = [], router: [RecordingEvent] = [], internet: [RecordingEvent] = [], unexplained: [RecordingEvent] = [], names: [RecordingEvent] = []
+        var patchy: [RecordingEvent.Degraded.Side: [(event: RecordingEvent, loss: Double)]] = [:]
+        var slow: [RecordingEvent.Degraded.Side: [(event: RecordingEvent, delay: Double)]] = [:]
         var recent: [Date] = []
         for event in RecordingAnalysis.events(in: recording, directory: directory) {
             switch event.kind {
@@ -364,6 +367,12 @@ public struct Diagnosis {
             case .routerUnreachable: router.append(event)
             case .internetDown: internet.append(event)
             case .unexplainedOutage: unexplained.append(event)
+            case .namesFailing: names.append(event)
+            case .degraded(let degraded):
+                switch degraded.problem {
+                case .patchy(let loss): patchy[degraded.side, default: []].append((event, loss))
+                case .slow(let delay): slow[degraded.side, default: []].append((event, delay))
+                }
             }
         }
 
@@ -420,7 +429,61 @@ public struct Diagnosis {
                 suggestions: ["Allow WiFi Monitor under System Settings > Privacy & Security > Local Network, then record again.",
                               "If it's already allowed, let the router answer pings from your home network."], sources: sources))
         }
+        if !names.isEmpty {
+            found.append(Finding(
+                .dnsDrops, severity: .critical, title: "Looking up website names failed while the internet worked",
+                evidence: Self.outageText(names) + " Websites and apps can't load at such times, although Wi-Fi is fine.",
+                suggestions: ["Restart your router, which usually does the lookups.",
+                              "If it continues, set the DNS servers in your router to 1.1.1.1 and 9.9.9.9."], sources: sources))
+        }
+        for side in [RecordingEvent.Degraded.Side.wifi, .internet, .unknown] {
+            let subject = side == .wifi ? "Your Wi-Fi" : side == .internet ? "Your internet connection" : "Your connection"
+            let unknown = side == .unknown ? ", cause unknown" : ""
+            // A few unlucky pings can make one stretch look bad, so a single mild one is only
+            // listed with the recording.
+            if let stretches = patchy[side], let worst = stretches.map(\.loss).max(),
+               worst >= 10 || stretches.map(\.event.duration).reduce(0, +) >= 600 {
+                found.append(Finding(
+                    .patchy, side.rawValue, severity: .warning, title: "\(subject) is patchy\(unknown)",
+                    evidence: Self.stretchText(stretches.map(\.event)) + " At worst, \(Self.number(worst))% of replies were lost." + Self.sideText(side),
+                    suggestions: Self.degradedAdvice(side, stretches.map(\.event)), sources: sources))
+            }
+            if let stretches = slow[side], let worst = stretches.map(\.delay).max() {
+                found.append(Finding(
+                    .delayed, side.rawValue, severity: .warning, title: "\(subject) is slow to respond\(unknown)",
+                    evidence: Self.stretchText(stretches.map(\.event)) + " At worst, replies typically took \(Self.number(worst)) ms" + (side == .internet ? " longer than from your router." : ".") + Self.sideText(side),
+                    suggestions: Self.degradedAdvice(side, stretches.map(\.event)), sources: sources))
+            }
+        }
         return found
+    }
+
+    private static func stretchText(_ events: [RecordingEvent]) -> String {
+        "\(count(events.count, "stretch", "stretches")), about \(number((events.map(\.duration).reduce(0, +) / 60).rounded())) min in total."
+    }
+
+    private static func sideText(_ side: RecordingEvent.Degraded.Side) -> String {
+        switch side {
+        case .wifi: return " This is between your Mac and the router, so your internet provider isn't the cause."
+        case .internet: return " Your router answered well at those times, so Wi-Fi wasn't the cause."
+        case .unknown: return " Your router never answers pings, so the app can't tell Wi-Fi from internet trouble."
+        }
+    }
+
+    private static func degradedAdvice(_ side: RecordingEvent.Degraded.Side, _ events: [RecordingEvent]) -> [String] {
+        switch side {
+        case .wifi:
+            let weak = Stats.median(events.compactMap(\.rssi)).map { $0 <= -70 } ?? false
+            return (weak ? ["Improve the signal where your Mac was, which was weak at the time. Measure that room for details."] : [])
+                + ["The channel may be busy. Check whether the times match streaming or a backup, then try another channel or a narrower one.",
+                   "Check how your access point is connected: a wireless mesh link or a faulty cable causes exactly this."]
+        case .internet:
+            return ["Check whether the times match a big upload or download. If not, restart the modem and check its cables.",
+                    "If it continues, send your provider the exact times from the drop monitor. Changing Wi-Fi won't help."]
+        case .unknown:
+            return ["Allow WiFi Monitor under System Settings > Privacy & Security > Local Network, then record again.",
+                    "If it's already allowed, let the router answer pings from your home network."]
+        }
     }
 
     // MARK: UniFi
@@ -510,7 +573,7 @@ public struct Diagnosis {
         case .noise: return measured { $0.noise != nil && $0.rssi > -70 }
         case .link: return measured { ($0.measurement.gatewayPing?.sent ?? 0) > 0 }
         case .slow: return measured { tested($0) && $0.rssi > -70 && betterAccessPoint(for: $0) == nil }
-        case .dns: return measured { $0.measurement.dns != nil && ($0.measurement.internetPing?.received ?? 0) > 0 }
+        case .dns: return measured { $0.measurement.dns != nil && $0.measurement.internetPing?.received != 0 }
         case .crowded, .ownOverlap: return measured { $0.link.band != nil && $0.link.bssid != nil && !$0.measurement.heard.isEmpty }
         case .oddChannel: return measured { $0.link.channel != nil }
         case .internetLimit:
@@ -527,7 +590,13 @@ public struct Diagnosis {
             }
         case .bouncing, .disconnects: return watched()
         case .routerDrops, .internetDrops: return watched { $0.points.contains { $0.gateway.ms != nil } }
-        case .unexplainedDrops, .patchy, .delayed: return watched { $0.points.contains { $0.internet != .notRun } }
+        case .unexplainedDrops: return watched { $0.points.contains { $0.internet != .notRun } }
+        case .patchy, .delayed:
+            return watched {
+                let judged = RecordingAnalysis.judgedSides(in: $0)
+                // Once the router answers, trouble that had no known side would show on one of them.
+                return judged.contains { finding.id.hasSuffix("-" + $0.rawValue) } || (finding.id.hasSuffix("-unknown") && judged.isSuperset(of: [.wifi, .internet]))
+            }
         case .dnsDrops: return watched { $0.points.contains { $0.dns?.ms != nil } }
         case .offline, .firmware: return radio { _, _ in true }
         case .mesh: return radio { ap, _ in ap.online && ap.wirelessUplink != nil }
