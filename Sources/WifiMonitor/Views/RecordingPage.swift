@@ -6,6 +6,7 @@ struct RecordingPage: View {
     @Environment(AppModel.self) private var model
     var kind: Recording.Kind
     @ViewState private var selection: UUID?
+    @ViewState private var deleting = false
 
     private var active: Recording? { model.recording?.kind == kind ? model.recording : nil }
     private var past: [Recording] { model.recordings.filter { $0.kind == kind } }
@@ -65,7 +66,10 @@ struct RecordingPage: View {
                 ForEach(past) { Text(($0.start ?? .now).formatted(date: .abbreviated, time: .shortened)).tag($0.id) }
             }
             .fixedSize()
-            Button("Delete", role: .destructive) { model.delete(shown) }
+            Button("Delete…", role: .destructive) { deleting = true }
+                .confirmationDialog("Delete this recording?", isPresented: $deleting) {
+                    Button("Delete", role: .destructive) { model.delete(shown) }
+                }
         }
     }
 }

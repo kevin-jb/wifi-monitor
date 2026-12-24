@@ -195,6 +195,7 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.loadRecordings(), [walk])
         try store.delete(recording: walk.id)
         XCTAssertEqual(store.loadRecordings(), [])
+        XCTAssertThrowsError(try store.delete(recording: walk.id)) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileNoSuchFile) }
         try Data("{".utf8).write(to: folder.appendingPathComponent("data.json"))
         XCTAssertThrowsError(try store.load())
     }

@@ -331,7 +331,14 @@ final class AppModel {
     }
 
     func delete(_ recording: Recording) {
-        if !isDemo { try? store.delete(recording: recording.id) }
+        if !isDemo {
+            do { try store.delete(recording: recording.id) } catch CocoaError.fileNoSuchFile {
+                // It was never saved, so there is only the list to remove it from.
+            } catch {
+                errorMessage = "Couldn't delete the recording: \(error.localizedDescription)"
+                return
+            }
+        }
         recordings.removeAll { $0.id == recording.id }
         refresh()
     }
