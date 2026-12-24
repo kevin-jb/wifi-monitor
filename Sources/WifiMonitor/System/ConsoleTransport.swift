@@ -57,7 +57,7 @@ final class ConsoleTransport: NSObject, ReadOnlyTransport, URLSessionTaskDelegat
               let trust = challenge.protectionSpace.serverTrust else {
             return completionHandler(.performDefaultHandling, nil)
         }
-        if SecTrustEvaluateWithError(trust, nil) { return completionHandler(.performDefaultHandling, nil) }
+        if trusted == nil, SecTrustEvaluateWithError(trust, nil) { return completionHandler(.performDefaultHandling, nil) }
         guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
             return completionHandler(.cancelAuthenticationChallenge, nil)
         }
