@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import WifiCore
 
@@ -76,6 +76,10 @@ final class AppModel {
             recordings = store.loadRecordings()
         }
         refresh()
+        // In the model, because closing the window can remove the views before the app quits.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopRecording() }
+        }
     }
 
     func start() async {

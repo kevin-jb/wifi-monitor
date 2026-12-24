@@ -171,6 +171,11 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(events([point(0, gateway: .lost), point(1, gateway: .lost)]), [], "the internet answered, so the router is only ignoring pings")
     }
 
+    func testOutageWithoutARouterAddress() {
+        XCTAssertEqual(events([point(0), point(1, gateway: .notRun, internet: .lost), point(2, gateway: .notRun, internet: .lost), point(3)]), [.routerUnreachable])
+        XCTAssertEqual(events([point(0), point(1, gateway: .notRun, internet: .notRun), point(2, gateway: .notRun, internet: .notRun)]), [], "a scan pauses both tests")
+    }
+
     func testSleepIsNotAnOutageOrRoam() {
         XCTAssertEqual(events([point(0), point(3600, bssid: office)]), [])
     }

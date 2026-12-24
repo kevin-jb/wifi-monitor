@@ -92,6 +92,23 @@ final class UniFiTests: XCTestCase {
         }
     }
 
+    func testAccessPointsWithTheSameNameStayApart() async throws {
+        let c = console()
+        c.answers["integration/v1/sites/S/devices"] = page(
+            #"{"id":"A","name":"U7","macAddress":"AA:BB:CC:DD:EE:00","features":["accessPoint"]},"#
+            + #"{"id":"B","name":"U7","macAddress":"AA:BB:CC:DD:FF:00","features":["accessPoint"]},"#
+            + #"{"id":"C","name":"Loft","macAddress":"AA:BB:CC:DD:AA:00","features":["accessPoint"]}"#, total: 3)
+        let snapshot = try await UniFiClient(address: "h", apiKey: "k", transport: c).snapshot(localIP: nil)
+        XCTAssertEqual(snapshot.accessPoints.map(\.name), ["U7 (ee:00)", "U7 (ff:00)", "Loft"])
+    }
+
+    func testLearnedNameFromBeforeARenameIsIgnored() {
+        let learned = ["ae:bb:cc:dd:ee:01": "Loft"]
+        let renamed = UniFiSnapshot(date: Date(), siteName: "s", accessPoints: [AccessPoint(id: "1", name: "Attic", mac: "aa:bb:cc:dd:ee:00")])
+        XCTAssertEqual(APDirectory(snapshot: renamed, learned: learned).name("ae:bb:cc:dd:ee:01"), "Attic")
+        XCTAssertEqual(APDirectory(learned: learned).name("ae:bb:cc:dd:ee:01"), "Loft", "without UniFi it's the best there is")
+    }
+
     func testDirectoryDoesNotGuessBetweenLookalikes() {
         let twins = UniFiSnapshot(date: Date(), siteName: "s", accessPoints: [
             AccessPoint(id: "1", name: "One", mac: "aa:bb:cc:dd:ee:00"), AccessPoint(id: "2", name: "Two", mac: "aa:bb:cc:dd:ee:80"),
