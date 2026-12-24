@@ -73,3 +73,5 @@ Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests cont
 ## Development
 
 `Sources/WifiCore` holds the analysis and has no Apple-only code, so `swift test` also runs on Linux. `Sources/WifiMonitor` is the Mac app.
+
+In views, write `@ViewState` instead of `@State`. Since the macOS 27 SDK, `@State` needs a plugin that comes only with the full Xcode, so it breaks the build for anyone using just the Command Line Tools.

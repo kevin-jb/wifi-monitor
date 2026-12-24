@@ -16,7 +16,7 @@ struct SignalChart: View {
     private let names: [String]
     private let roams: [RecordingEvent]
     private let directory: APDirectory
-    @State private var hovered: Date?
+    @ViewState private var hovered: Date?
 
     init(points: [RecordingPoint], events: [RecordingEvent] = [], directory: APDirectory) {
         // Long recordings hold far more points than pixels. Keep the weakest reading
@@ -71,19 +71,7 @@ struct SignalChart: View {
                 .annotation(position: .bottom, alignment: .leading) {
                     Text("Weak below -70 dBm").font(.caption2).foregroundStyle(.secondary)
                 }
-            if let selected {
-                RuleMark(x: .value("Time", selected.date)).foregroundStyle(.secondary).lineStyle(.init(lineWidth: 1))
-                    .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(selected.rssi) dBm").font(.callout.weight(.semibold)).monospacedDigit()
-                            Text(selected.name).font(.caption)
-                            Text(selected.date, format: .dateTime.hour().minute().second()).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                    }
-                PointMark(x: .value("Time", selected.date), y: .value("Signal", selected.rssi))
-                    .foregroundStyle(by: .value("Access point", selected.name)).symbolSize(64)
-            }
+            if let selected { marker(selected) }
         }
         .chartForegroundStyleScale(domain: names, range: names.map(color))
         .chartLegend(names.count > 1 ? .visible : .hidden)
@@ -96,5 +84,21 @@ struct SignalChart: View {
         }
         .chartXSelection(value: $hovered)
         .accessibilityLabel("Signal strength over time, in dBm")
+    }
+
+    @ChartContentBuilder private func marker(_ dot: Dot) -> some ChartContent {
+        RuleMark(x: .value("Time", dot.date)).foregroundStyle(.secondary).lineStyle(.init(lineWidth: 1))
+            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) { readout(dot) }
+        PointMark(x: .value("Time", dot.date), y: .value("Signal", dot.rssi))
+            .foregroundStyle(by: .value("Access point", dot.name)).symbolSize(64)
+    }
+
+    private func readout(_ dot: Dot) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(dot.rssi) dBm").font(.callout.weight(.semibold)).monospacedDigit()
+            Text(dot.name).font(.caption)
+            Text(dot.date, format: .dateTime.hour().minute().second()).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
     }
 }

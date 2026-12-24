@@ -5,7 +5,7 @@ import WifiCore
 struct RecordingPage: View {
     @Environment(AppModel.self) private var model
     var kind: Recording.Kind
-    @State private var selection: UUID?
+    @ViewState private var selection: UUID?
 
     private var active: Recording? { model.recording?.kind == kind ? model.recording : nil }
     private var past: [Recording] { model.recordings.filter { $0.kind == kind } }

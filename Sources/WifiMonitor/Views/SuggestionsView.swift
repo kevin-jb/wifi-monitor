@@ -4,7 +4,7 @@ import WifiCore
 
 struct SuggestionsView: View {
     @Environment(AppModel.self) private var model
-    @State private var exporting = false
+    @ViewState private var exporting = false
 
     var body: some View {
         ScrollView {

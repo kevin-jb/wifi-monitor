@@ -5,7 +5,7 @@ import WifiCore
 struct RoomsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("speedTest") private var speedTest = true
-    @State private var newRoom = ""
+    @ViewState private var newRoom = ""
 
     var body: some View {
         NavigationStack {
@@ -101,9 +101,9 @@ private struct RoomDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var roomID: UUID
-    @State private var name = ""
-    @State private var renaming = false
-    @State private var deleting = false
+    @ViewState private var name = ""
+    @ViewState private var renaming = false
+    @ViewState private var deleting = false
 
     private var room: Room? { model.saved.rooms.first { $0.id == roomID } }
 

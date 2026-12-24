@@ -21,14 +21,15 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     // "-page Rooms" on the command line opens a page directly, for screenshots.
-    @State private var page: Page? = UserDefaults.standard.string(forKey: "page").flatMap(Page.init) ?? .live
+    @ViewState private var page: Page? = UserDefaults.standard.string(forKey: "page").flatMap(Page.init) ?? .live
 
     var body: some View {
         @Bindable var model = model
+        let problemCount: Int = model.findings.filter { $0.severity > .info }.count
         NavigationSplitView {
             List(Page.allCases, selection: $page) { page in
                 Label(page.rawValue, systemImage: page.symbol)
-                    .badge(page == .suggestions ? model.findings.filter { $0.severity > .info }.count : 0)
+                    .badge(page == .suggestions ? problemCount : 0)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {

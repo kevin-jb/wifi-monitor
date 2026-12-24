@@ -1,6 +1,11 @@
 import SwiftUI
 import WifiCore
 
+/// Use this instead of `@State`. Since the macOS 27 SDK, `@State` is a macro whose
+/// plugin ships only with Xcode, so it doesn't build with the Command Line Tools.
+/// The alias names the property wrapper of the same name, which behaves the same.
+typealias ViewState = SwiftUI.State
+
 extension Color {
     private init(light: UInt32, dark: UInt32) {
         self.init(nsColor: NSColor(name: nil) { appearance in

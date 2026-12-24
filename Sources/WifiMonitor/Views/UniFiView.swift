@@ -3,8 +3,8 @@ import WifiCore
 
 struct UniFiView: View {
     @Environment(AppModel.self) private var model
-    @State private var address = ""
-    @State private var key = ""
+    @ViewState private var address = ""
+    @ViewState private var key = ""
 
     var body: some View {
         ScrollView {

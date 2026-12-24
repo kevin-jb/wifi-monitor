@@ -3,7 +3,7 @@ import WifiCore
 
 @main
 struct WifiMonitorApp: App {
-    @State private var model = AppModel(demo: CommandLine.arguments.contains("--demo"))
+    @ViewState private var model = AppModel(demo: CommandLine.arguments.contains("--demo"))
 
     var body: some Scene {
         // A single window, because two would each drive the same measurements.
