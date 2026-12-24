@@ -60,7 +60,7 @@ final class DiagnosisTests: XCTestCase {
         let single = (0..<3).map { HeardNetwork(ssid: "N\($0)", bssid: "1\($0):22:33:44:55:0\($0)", rssi: -60, channel: 36, band: .ghz5, widthMHz: 80) }
         XCTAssertEqual(ids([summary(heard: single)]), [])
         let several = (0..<3).map { HeardNetwork(ssid: "N\($0)", bssid: "10:2\($0):33:44:55:00", rssi: -60, channel: 36, band: .ghz5, widthMHz: 80) }
-        XCTAssertEqual(ids([summary(heard: several)]), ["crowded-5 GHz-44"])
+        XCTAssertEqual(ids([summary(heard: several), summary(width: 40, heard: several)]), ["crowded-5 GHz-44-40", "crowded-5 GHz-44-80"])
     }
 
     func testOwnAccessPointsOverlap() {
@@ -98,7 +98,7 @@ final class DiagnosisTests: XCTestCase {
         XCTAssertEqual(rooms.first?.grade, .good)
         XCTAssertEqual(rooms.last?.grade, .poor)
         let found = ids(rooms, recordings: [DemoData.walk(rooms: data.rooms)], unifi: DemoData.snapshot)
-        for expected in ["sticky", "weak", "band", "late-roam", "roam-gap", "crowded-2.4 GHz-6", "mesh-ap-office"] {
+        for expected in ["sticky", "weak", "band", "late-roam", "roam-gap", "crowded-2.4 GHz-6-20", "mesh-ap-office"] {
             XCTAssertTrue(found.contains(expected), "missing \(expected) in \(found)")
         }
         let report = Report.markdown(rooms: rooms, findings: Diagnosis(rooms: rooms).findings(), directory: APDirectory(snapshot: DemoData.snapshot))

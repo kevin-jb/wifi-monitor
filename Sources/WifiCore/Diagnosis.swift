@@ -144,9 +144,9 @@ public struct Diagnosis {
             }
         }
 
-        var found = crowded.sorted { ($0.key.band.rawValue, $0.key.channel) < ($1.key.band.rawValue, $1.key.channel) }.map { key, value in
+        var found = crowded.sorted { ($0.key.band.rawValue, $0.key.channel, $0.key.width) < ($1.key.band.rawValue, $1.key.channel, $1.key.width) }.map { key, value in
             Finding(
-                id: "crowded-\(key.band.rawValue)-\(key.channel)", severity: .warning,
+                id: "crowded-\(key.band.rawValue)-\(key.channel)-\(key.width)", severity: .warning,
                 title: "Channel \(key.channel) (\(key.band.rawValue)) is crowded",
                 evidence: "Up to \(value.most) neighbouring access points overlap it in \(Self.list(value.rooms)).",
                 suggestions: key.band == .ghz2
