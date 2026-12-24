@@ -1,3 +1,5 @@
+<img src="Support/Logo/WiFi-Monitor-Icon-1024.png" alt="WiFi Monitor logo" width="128">
+
 # WiFi Monitor
 
 A Mac app that measures your Wi-Fi room by room, finds out what's wrong, and suggests what to try. It never changes a setting on your Mac or your network.

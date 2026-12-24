@@ -10,6 +10,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/WifiMonitor" "$app/Contents/MacOS/"
 cp Support/Info.plist "$app/Contents/Info.plist"
+cp Support/Logo/WiFi-Monitor.icns "$app/Contents/Resources/"
 cp -R Support/Fonts "$app/Contents/Resources/Fonts"
 
 # "-" signs for this Mac only. Set SIGN_IDENTITY to an Apple Development
