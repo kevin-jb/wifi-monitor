@@ -1,40 +1,95 @@
 import Foundation
 
-public struct Finding: Identifiable, Equatable, Sendable {
-    public enum Severity: Int, Comparable, Sendable {
+public struct Finding: Codable, Identifiable, Equatable, Sendable {
+    public enum Severity: Int, Codable, Comparable, Sendable {
         case info, warning, critical
         public static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
     }
 
+    /// The kind of problem. The raw values are saved, so don't change them.
+    public enum Topic: String, Codable, CaseIterable, Sendable {
+        case sticky, weak, band, noise, link, slow, dns
+        case crowded, ownOverlap = "own-overlap", oddChannel = "odd-channel"
+        case internetLimit = "internet-limit", bufferbloat, internetLoss = "internet-loss"
+        case lateRoam = "late-roam", roamGap = "roam-gap", bouncing, disconnects, routerDrops = "router-drops"
+        case internetDrops = "internet-drops", unexplainedDrops = "unexplained-drops", dnsDrops = "dns-drops", patchy, delayed
+        case offline, busy, retries, power, width, mesh, firmware
+
+        /// Can disappear just because the Mac joined a different access point.
+        var dependsOnAccessPointChoice: Bool { [.sticky, .weak, .band, .link, .slow].contains(self) }
+        /// One finding covers every room it was seen in.
+        var combinesRooms: Bool { [.dns, .crowded, .ownOverlap, .oddChannel, .internetLimit, .bufferbloat, .internetLoss].contains(self) }
+    }
+
+    /// The topic, and the room, channel or access point it's about. Stays the same from
+    /// one check to the next.
     public var id: String
+    public var topic: Topic
     public var severity: Severity
     public var title: String
     /// What was measured.
     public var evidence: String
     /// Things to try, best first. The app never applies them.
     public var suggestions: [String]
+    /// The checks that saw it.
+    public var sources: [CheckSource]
+    /// Empty if it isn't about particular rooms.
+    public var roomIDs: [UUID]
+    public var accessPointID: String?
+    public var band: Band?
+
+    init(_ topic: Topic, _ key: String? = nil, severity: Severity, title: String, evidence: String, suggestions: [String],
+         sources: [CheckSource], roomIDs: [UUID] = [], accessPointID: String? = nil, band: Band? = nil) {
+        id = topic.rawValue + (key.map { "-" + $0 } ?? "")
+        self.topic = topic
+        self.severity = severity
+        self.title = title
+        self.evidence = evidence
+        self.suggestions = suggestions
+        self.sources = sources
+        self.roomIDs = roomIDs
+        self.accessPointID = accessPointID
+        self.band = band
+    }
+
+    init(_ topic: Topic, room: RoomSummary, severity: Severity, title: String, evidence: String, suggestions: [String]) {
+        self.init(topic, room.id.uuidString, severity: severity, title: title, evidence: evidence, suggestions: suggestions,
+                  sources: [CheckSource(room.measurement)], roomIDs: [room.id])
+    }
 }
 
 /// Turns measurements into findings. Every rule is a plain threshold, so each
 /// finding can state the numbers behind it.
 public struct Diagnosis {
     let rooms: [RoomSummary]
+    let roomNames: [UUID: String]
     let recordings: [Recording]
     let unifi: UniFiSnapshot?
     let directory: APDirectory
 
-    public init(rooms: [RoomSummary], recordings: [Recording] = [], unifi: UniFiSnapshot? = nil, directory: APDirectory? = nil) {
+    /// `allRooms` names the rooms you've walked through but not measured.
+    public init(rooms: [RoomSummary], allRooms: [Room] = [], recordings: [Recording] = [], unifi: UniFiSnapshot? = nil, directory: APDirectory? = nil) {
         self.rooms = rooms
+        roomNames = Dictionary((allRooms + rooms.map(\.room)).map { ($0.id, $0.name) }, uniquingKeysWith: { _, new in new })
         self.recordings = recordings
         self.unifi = unifi
         self.directory = directory ?? APDirectory(snapshot: unifi)
     }
 
+    /// Worst first, each problem once.
     public func findings() -> [Finding] {
-        let all = signal() + interference() + localLink() + speed() + recorded() + accessPoints()
-        return all.enumerated()
+        var newest: [String: Date] = [:]
+        let all = sightings()
+        for finding in all { newest[finding.id] = max(newest[finding.id] ?? .distantPast, finding.lastSource) }
+        var shown: Set<String> = []
+        return all.filter { $0.lastSource == newest[$0.id] && shown.insert($0.id).inserted }.enumerated()
             .sorted { ($1.element.severity, $0.offset) < ($0.element.severity, $1.offset) }
             .map(\.element)
+    }
+
+    /// The same problem can be in here twice, if a measurement and a recording both saw it.
+    func sightings() -> [Finding] {
+        signal() + walked() + interference() + localLink() + speed() + names() + recordings.flatMap(recorded) + accessPoints()
     }
 
     // MARK: Signal and access point choice
@@ -64,19 +119,10 @@ public struct Diagnosis {
             let on = directory.label(room.link.bssid)
 
             if let better = betterAccessPoint(for: room) {
-                found.append(Finding(
-                    id: "sticky-\(room.id)", severity: room.rssi <= -70 ? .critical : .warning,
-                    title: "\(name): your Mac is on the wrong access point",
-                    evidence: "It was using \(on) at \(room.rssi) dBm while \(directory.label(better.bssid)) was available at \(better.rssi) dBm.",
-                    suggestions: [
-                        "Turn Wi-Fi off and on in this room, then measure again. If the score jumps, slow roaming is the problem, not coverage.",
-                        "Lower the transmit power of \(on) one step (High to Medium, for example) so devices let go of it sooner.",
-                        "Consider a minimum RSSI on \(on), starting around -75 dBm. Set too high, it disconnects devices at the edge of coverage.",
-                    ]))
+                found.append(sticky(room.id, on: room.typicalLink, better: better, source: CheckSource(room.measurement)))
             } else if room.rssi <= -70 {
                 let dead = room.rssi <= -76
-                found.append(Finding(
-                    id: "weak-\(room.id)", severity: dead ? .critical : .warning,
+                found.append(Finding(.weak, room: room, severity: dead ? .critical : .warning,
                     title: dead ? "\(name): dead spot" : "\(name): weak signal",
                     evidence: "Signal is \(room.rssi) dBm from \(on)\(room.link.band.map { " on \($0.rawValue)" } ?? ""). Aim for -65 dBm or better.",
                     suggestions: [
@@ -89,8 +135,7 @@ public struct Diagnosis {
             if room.link.band == .ghz2, let ssid = room.link.ssid,
                let fast = room.measurement.heard.filter({ $0.ssid == ssid && $0.band != .ghz2 }).max(by: { $0.rssi < $1.rssi }),
                fast.rssi >= -70 {
-                found.append(Finding(
-                    id: "band-\(room.id)", severity: .warning,
+                found.append(Finding(.band, room: room, severity: .warning,
                     title: "\(name): stuck on the slow 2.4 GHz band",
                     evidence: "Your network was available here on \(fast.band.rawValue) at \(fast.rssi) dBm, which is strong enough to use.",
                     suggestions: [
@@ -100,8 +145,7 @@ public struct Diagnosis {
             }
 
             if let snr = room.snr, let noise = room.noise, snr < 20, room.rssi > -70 {
-                found.append(Finding(
-                    id: "noise-\(room.id)", severity: .warning,
+                found.append(Finding(.noise, room: room, severity: .warning,
                     title: "\(name): too much background noise",
                     evidence: "Signal is fine at \(room.rssi) dBm, but noise is \(noise) dBm, leaving a margin of only \(snr) dB. Aim for 25 dB or more.",
                     suggestions: [
@@ -113,12 +157,42 @@ public struct Diagnosis {
         }
     }
 
+    private func sticky(_ roomID: UUID, on link: WifiSample, better: HeardNetwork, source: CheckSource) -> Finding {
+        let on = directory.label(link.bssid)
+        return Finding(
+            .sticky, roomID.uuidString, severity: link.rssi <= -70 ? .critical : .warning,
+            title: "\(roomNames[roomID] ?? "Room"): your Mac is on the wrong access point",
+            evidence: "It was using \(on) at \(link.rssi) dBm while \(directory.label(better.bssid)) was available at \(better.rssi) dBm.",
+            suggestions: [
+                "Turn Wi-Fi off and on in this room, then measure again. If the score jumps, slow roaming is the problem, not coverage. This suggestion stays open, because reconnecting only helps until you next move around.",
+                "Lower the transmit power of \(on) one step (High to Medium, for example) so devices let go of it sooner.",
+                "Consider a minimum RSSI on \(on), starting around -75 dBm. Set too high, it disconnects devices at the edge of coverage.",
+            ], sources: [source], roomIDs: [roomID])
+    }
+
+    /// The last scan of each room you walked through.
+    private var walkScans: [(scan: RoomScan, source: CheckSource)] {
+        recordings.filter { $0.kind == .walk }.flatMap { walk in
+            Dictionary(grouping: walk.scans ?? [], by: \.roomID).values.compactMap { $0.max { $0.date < $1.date } }
+                .filter { roomNames[$0.roomID] != nil }
+                .map { ($0, CheckSource(walk, date: $0.date)) }
+        }.sorted { $0.scan.date < $1.scan.date }
+    }
+
+    private func walked() -> [Finding] {
+        walkScans.compactMap { scan, source in
+            Self.betterAccessPoint(than: scan.link, heard: scan.heard, directory: directory).map {
+                sticky(scan.roomID, on: scan.link, better: $0, source: source)
+            }
+        }
+    }
+
     // MARK: Channels
 
     private func interference() -> [Finding] {
         struct Key: Hashable { var band: Band; var channel: Int; var width: Int }
-        var crowded: [Key: (rooms: [String], most: Int)] = [:]
-        var ownOverlap: [String: (names: Set<String>, rooms: Set<String>, band: Band)] = [:]
+        var crowded: [Key: (rooms: [RoomSummary], most: Int)] = [:]
+        var ownOverlap: [String: (names: Set<String>, rooms: [RoomSummary], band: Band)] = [:]
 
         for room in rooms {
             guard let channel = room.link.channel, let band = room.link.band, let ssid = room.link.ssid,
@@ -135,41 +209,43 @@ public struct Diagnosis {
             if neighbours.count >= (band == .ghz2 ? 4 : 3) {
                 let key = Key(band: band, channel: channel, width: room.link.widthMHz ?? 20)
                 let old = crowded[key]
-                crowded[key] = ((old?.rooms ?? []) + [room.room.name], max(old?.most ?? 0, neighbours.count))
+                crowded[key] = ((old?.rooms ?? []) + [room], max(old?.most ?? 0, neighbours.count))
             }
             for other in overlapping where other.ssid == ssid && directory.identity(other.bssid!) != directory.identity(current) {
                 let names: Set = [directory.label(current), directory.label(other.bssid)]
-                let id = names.sorted().joined(separator: "|") + band.rawValue
-                ownOverlap[id] = (names, (ownOverlap[id]?.rooms ?? []).union([room.room.name]), band)
+                // Not the names, which change when UniFi connects or you rename one.
+                let id = [current, other.bssid!].map { MACAddress.hardwareKey($0) ?? $0 }.sorted().joined(separator: "|") + band.rawValue
+                let others = (ownOverlap[id]?.rooms ?? []).filter { $0.id != room.id }
+                ownOverlap[id] = (names, others + [room], band)
             }
         }
 
         var found = crowded.sorted { ($0.key.band.rawValue, $0.key.channel, $0.key.width) < ($1.key.band.rawValue, $1.key.channel, $1.key.width) }.map { key, value in
             Finding(
-                id: "crowded-\(key.band.rawValue)-\(key.channel)-\(key.width)", severity: .warning,
+                .crowded, "\(key.band.rawValue)-\(key.channel)-\(key.width)", severity: .warning,
                 title: "Channel \(key.channel) (\(key.band.rawValue)) is crowded",
-                evidence: "Up to \(value.most) neighbouring access points overlap it in \(Self.list(value.rooms)).",
+                evidence: "Up to \(value.most) neighbouring access points overlap it in \(Self.list(value.rooms.map(\.room.name))).",
                 suggestions: key.band == .ghz2
                     ? ["Use 2.4 GHz only on channels 1, 6 or 11, at 20 MHz width. Pick whichever has the fewest strong neighbours.",
                        "Move devices that support it to 5 or 6 GHz."]
                     : [key.width > 40 ? "Reduce channel width from \(key.width) to 40 MHz. Peak speed drops, but there are more clear channels to choose from."
                                       : "Move to another \(key.band.rawValue) channel.",
-                       "Run a channel scan in UniFi (Radios or Wi-Fi AI, depending on version) and pick a quieter channel."])
+                       "Run a channel scan in UniFi (Radios or Wi-Fi AI, depending on version) and pick a quieter channel."], sources: value.rooms.map { CheckSource($0.measurement) }, roomIDs: value.rooms.map(\.id), band: key.band)
         }
         found += ownOverlap.sorted { $0.key < $1.key }.map { id, value in
             Finding(
-                id: "own-overlap-\(id)", severity: .warning,
+                .ownOverlap, id, severity: .warning,
                 title: "Your own access points share a channel",
-                evidence: "\(Self.list(value.names.sorted())) overlap on \(value.band.rawValue), heard in \(Self.list(value.rooms.sorted())). They have to take turns transmitting.",
+                evidence: "\(Self.list(value.names.sorted())) overlap on \(value.band.rawValue), heard in \(Self.list(value.rooms.map(\.room.name).sorted())). They have to take turns transmitting.",
                 suggestions: ["Give each access point its own non-overlapping channel.",
-                              "If there aren't enough clear channels, reduce the channel width first."])
+                              "If there aren't enough clear channels, reduce the channel width first."], sources: value.rooms.map { CheckSource($0.measurement) }, roomIDs: value.rooms.map(\.id), band: value.band)
         }
         for (key, names) in Dictionary(grouping: rooms.filter { $0.link.band == .ghz2 && ![1, 6, 11].contains($0.link.channel ?? 1) },
                                        by: { $0.link.channel! }).sorted(by: { $0.key < $1.key }) {
             found.append(Finding(
-                id: "odd-channel-\(key)", severity: .info, title: "2.4 GHz is on channel \(key)",
+                .oddChannel, "\(key)", severity: .info, title: "2.4 GHz is on channel \(key)",
                 evidence: "Seen in \(Self.list(names.map(\.room.name))). Channels other than 1, 6 and 11 overlap two groups of neighbours instead of one.",
-                suggestions: ["Set 2.4 GHz to channel 1, 6 or 11."]))
+                suggestions: ["Set 2.4 GHz to channel 1, 6 or 11."], sources: names.map { CheckSource($0.measurement) }, roomIDs: names.map(\.id), band: .ghz2))
         }
         return found
     }
@@ -183,11 +259,11 @@ public struct Diagnosis {
             guard loss >= 2 || jitter >= 10 || delay >= 25 else { return nil }
             let evidence = "To your router: \(Self.number(loss))% lost, \(Self.number(delay)) ms typical delay, \(Self.number(jitter)) ms jitter. This is inside your home, so your internet provider isn't the cause."
             if room.rssi <= -70 {
-                return Finding(id: "link-\(room.id)", severity: loss >= 5 ? .critical : .warning,
+                return Finding(.link, room: room, severity: loss >= 5 ? .critical : .warning,
                                title: "\(room.room.name): weak signal is breaking the connection", evidence: evidence,
                                suggestions: ["Fix the signal in this room first. See the other suggestion for this room."])
             }
-            return Finding(id: "link-\(room.id)", severity: loss >= 5 ? .critical : .warning,
+            return Finding(.link, room: room, severity: loss >= 5 ? .critical : .warning,
                            title: "\(room.room.name): unstable connection despite good signal", evidence: evidence,
                            suggestions: [
                             "Turn off AirDrop and AirPlay Receiver, then re-measure. They make a Mac hop channels, which causes regular delay spikes.",
@@ -212,8 +288,7 @@ public struct Diagnosis {
             let evidence = "\(Self.number(down)) Mbps here, against \(Self.number(top)) Mbps in \(best.room.name)."
             let slowLink = room.txRateMbps.map { down > $0 * 0.4 } ?? false
             if room.rssi <= -70 { continue } // The weak signal finding already covers it.
-            found.append(Finding(
-                id: "slow-\(room.id)", severity: .warning, title: "\(room.room.name): slow despite good signal", evidence: evidence,
+            found.append(Finding(.slow, room: room, severity: .warning, title: "\(room.room.name): slow despite good signal", evidence: evidence,
                 suggestions: slowLink
                     ? ["The Wi-Fi link itself is running at only \(Self.number(room.txRateMbps!)) Mbps. A wider channel (80 MHz on 5 GHz) raises that if the channel isn't crowded."]
                     : ["The Wi-Fi link could carry more, so look behind the access point: a mesh uplink, a 100 Mbps switch port or an old cable.",
@@ -225,19 +300,20 @@ public struct Diagnosis {
         let capacities = tested.compactMap(\.txRateMbps)
         if tested.count >= 2, let low = downs.min(), low >= top * 0.75, let capacity = Stats.median(capacities), top < capacity * 0.35 {
             found.append(Finding(
-                id: "internet-limit", severity: .info, title: "Your internet connection sets your speed, not Wi-Fi",
+                .internetLimit, severity: .info, title: "Your internet connection sets your speed, not Wi-Fi",
                 evidence: "Every room gets \(Self.number(low))–\(Self.number(top)) Mbps, while the Wi-Fi link runs at about \(Self.number(capacity)) Mbps.",
                 suggestions: ["Compare \(Self.number(top)) Mbps with the plan you pay for. If they match, Wi-Fi changes won't make downloads faster.",
-                              "If your plan is faster, test with a cable straight into the router before calling your provider."]))
+                              "If your plan is faster, test with a cable straight into the router before calling your provider."], sources: tested.map { CheckSource($0.measurement) }, roomIDs: tested.map(\.id)))
         }
 
-        let responsiveness = tested.filter { $0.rssi > -70 }.compactMap { $0.measurement.speed!.responsivenessRPM }
+        let usable = tested.filter { $0.rssi > -70 && $0.measurement.speed!.responsivenessRPM != nil }
+        let responsiveness = usable.compactMap { $0.measurement.speed!.responsivenessRPM }
         if let rpm = Stats.median(responsiveness), rpm < 300 {
             found.append(Finding(
-                id: "bufferbloat", severity: .warning, title: "Calls will suffer when the connection is busy",
+                .bufferbloat, severity: .warning, title: "Calls will suffer when the connection is busy",
                 evidence: "Responsiveness under load is \(Self.number(rpm)) round trips per minute in rooms with usable signal, about \(Self.number(60_000 / rpm)) ms per round trip.",
                 suggestions: ["Turn on Smart Queues for the internet connection in UniFi, set to about 90% of your measured speeds. On connections above roughly 300 Mbps it can lower top speed on smaller gateways.",
-                              "Limit big uploads such as cloud backups during calls."]))
+                              "Limit big uploads such as cloud backups during calls."], sources: usable.map { CheckSource($0.measurement) }, roomIDs: usable.map(\.id)))
         }
         return found + internetPath()
     }
@@ -250,87 +326,99 @@ public struct Diagnosis {
         guard !bad.isEmpty else { return [] }
         let worst = bad.compactMap { $0.measurement.internetPing?.lossPercent }.max()!
         return [Finding(
-            id: "internet-loss", severity: .critical, title: "The internet connection is dropping packets",
+            .internetLoss, severity: .critical, title: "The internet connection is dropping packets",
             evidence: "Up to \(Self.number(worst))% lost beyond your router in \(Self.list(bad.map(\.room.name))), while the link to the router was clean.",
-            suggestions: ["Restart the modem and check its cables.", "If it continues, give your provider these results. Changing Wi-Fi won't help."])]
+            suggestions: ["Restart the modem and check its cables.", "If it continues, give your provider these results. Changing Wi-Fi won't help."], sources: bad.map { CheckSource($0.measurement) }, roomIDs: bad.map(\.id))]
+    }
+
+    // MARK: Looking up names
+
+    private func names() -> [Finding] {
+        let bad = rooms.filter { $0.measurement.dns?.received == 0 && ($0.measurement.internetPing?.received ?? 0) > 0 }
+        guard !bad.isEmpty else { return [] }
+        return [Finding(
+            .dns, severity: .critical, title: "Internet works, but looking up website names fails",
+            evidence: "In \(Self.list(bad.map(\.room.name))), the internet answered but no DNS server did. Websites and apps won't load, although Wi-Fi is fine.",
+            suggestions: ["Restart your router, which usually does the lookups.",
+                          "If it continues, set the DNS servers in your router to 1.1.1.1 and 9.9.9.9."],
+            sources: bad.map { CheckSource($0.measurement) }, roomIDs: bad.map(\.id))]
     }
 
     // MARK: Recordings
 
-    private func recorded() -> [Finding] {
+    private func recorded(_ recording: Recording) -> [Finding] {
         var late: [RecordingEvent.Roam] = [], gaps = 0, bouncing = 0
         var disconnects: [RecordingEvent] = [], router: [RecordingEvent] = [], internet: [RecordingEvent] = [], unexplained: [RecordingEvent] = []
-        for recording in recordings {
-            var recent: [Date] = []
-            for event in RecordingAnalysis.events(in: recording, directory: directory) {
-                switch event.kind {
-                case .roam(let roam):
-                    if roam.wasLate { late.append(roam) }
-                    if roam.lostProbes >= 2 { gaps += 1 }
-                    // Walking causes real roams; only a Mac that stays put should not.
-                    if recording.kind == .watch, roam.betweenAccessPoints {
-                        recent = recent.filter { event.start.timeIntervalSince($0) < 300 } + [event.start]
-                        if recent.count >= 4 { bouncing += 1; recent = [] }
-                    }
-                case .disconnected: disconnects.append(event)
-                case .routerUnreachable: router.append(event)
-                case .internetDown: internet.append(event)
-                case .unexplainedOutage: unexplained.append(event)
+        var recent: [Date] = []
+        for event in RecordingAnalysis.events(in: recording, directory: directory) {
+            switch event.kind {
+            case .roam(let roam):
+                if roam.wasLate { late.append(roam) }
+                if roam.lostProbes >= 2 { gaps += 1 }
+                // Walking causes real roams; only a Mac that stays put should not.
+                if recording.kind == .watch, roam.betweenAccessPoints {
+                    recent = recent.filter { event.start.timeIntervalSince($0) < 300 } + [event.start]
+                    if recent.count >= 4 { bouncing += 1; recent = [] }
                 }
+            case .disconnected: disconnects.append(event)
+            case .routerUnreachable: router.append(event)
+            case .internetDown: internet.append(event)
+            case .unexplainedOutage: unexplained.append(event)
             }
         }
 
+        let sources = [CheckSource(recording)]
         var found: [Finding] = []
         if let worst = late.min(by: { $0.rssiBefore < $1.rssiBefore }) {
             found.append(Finding(
-                id: "late-roam", severity: .warning, title: "Your Mac holds on to distant access points",
+                .lateRoam, severity: .warning, title: "Your Mac holds on to distant access points",
                 evidence: "\(Self.count(late.count, "late switch", "late switches")). The worst waited until \(worst.rssiBefore) dBm on \(directory.label(worst.from)) before moving to \(directory.label(worst.to)) at \(worst.rssiAfter) dBm.",
                 suggestions: ["Lower transmit power on your access points, 2.4 GHz first, so their coverage overlaps less. Macs start looking for a better one at about -75 dBm.",
-                              "Turn on BSS Transition for this Wi-Fi network in UniFi. It lets access points suggest a better one."]))
+                              "Turn on BSS Transition for this Wi-Fi network in UniFi. It lets access points suggest a better one."], sources: sources))
         }
         if gaps > 0 {
             found.append(Finding(
-                id: "roam-gap", severity: .warning, title: "Switching access points interrupts traffic",
+                .roamGap, severity: .warning, title: "Switching access points interrupts traffic",
                 evidence: "\(Self.count(gaps, "switch", "switches")) lost two or more replies from the router. That's a noticeable break in a call.",
                 suggestions: ["Check that every access point carries the same network name, password and security type.",
-                              "Try Fast Roaming in UniFi. Some older smart home devices can't join with it on, so check yours afterwards."]))
+                              "Try Fast Roaming in UniFi. Some older smart home devices can't join with it on, so check yours afterwards."], sources: sources))
         }
         if bouncing > 0 {
             found.append(Finding(
-                id: "bouncing", severity: .warning, title: "Your Mac keeps switching access points while sitting still",
+                .bouncing, severity: .warning, title: "Your Mac keeps switching access points while sitting still",
                 evidence: "Four or more switches within five minutes, \(Self.count(bouncing, "time", "times")).",
                 suggestions: ["Two access points reach this spot about equally. Lower the transmit power of the farther one.",
-                              "If minimum RSSI is on, relax it by 5 dB. It may be pushing your Mac away."]))
+                              "If minimum RSSI is on, relax it by 5 dB. It may be pushing your Mac away."], sources: sources))
         }
         if !disconnects.isEmpty {
             found.append(Finding(
-                id: "disconnects", severity: .critical, title: "Wi-Fi disconnected completely",
+                .disconnects, severity: .critical, title: "Wi-Fi disconnected completely",
                 evidence: Self.outageText(disconnects),
                 suggestions: ["Check the UniFi log for this Mac at those times.",
-                              "If signal was good beforehand, look for access point restarts or automatic channel changes."]))
+                              "If signal was good beforehand, look for access point restarts or automatic channel changes."], sources: sources))
         }
         if !router.isEmpty {
             let weak = Stats.median(router.compactMap(\.rssi)).map { $0 <= -70 } ?? false
             found.append(Finding(
-                id: "router-drops", severity: .critical, title: "Drops between your Mac and the router",
+                .routerDrops, severity: .critical, title: "Drops between your Mac and the router",
                 evidence: Self.outageText(router) + (weak ? " Signal was weak at the time." : " Signal was fine at the time."),
                 suggestions: weak
                     ? ["Improve signal where these happened. Measure that room for details."]
                     : ["Suspect interference or a busy channel. Check whether the times match a microwave, a backup or streaming.",
-                       "Check access point uplinks: mesh links and faulty cables cause exactly this."]))
+                       "Check access point uplinks: mesh links and faulty cables cause exactly this."], sources: sources))
         }
         if !internet.isEmpty {
             found.append(Finding(
-                id: "internet-drops", severity: .critical, title: "Your internet service dropped out",
+                .internetDrops, severity: .critical, title: "Your internet service dropped out",
                 evidence: Self.outageText(internet) + " Your router kept answering, so Wi-Fi was working.",
-                suggestions: ["Restart the modem and check its cables.", "If it continues, send your provider the exact times from the drop monitor."]))
+                suggestions: ["Restart the modem and check its cables.", "If it continues, send your provider the exact times from the drop monitor."], sources: sources))
         }
         if !unexplained.isEmpty {
             found.append(Finding(
-                id: "unexplained-drops", severity: .critical, title: "Your connection dropped, cause unknown",
+                .unexplainedDrops, severity: .critical, title: "Your connection dropped, cause unknown",
                 evidence: Self.outageText(unexplained) + " Your router never answers pings, so the app can't tell Wi-Fi from internet trouble.",
                 suggestions: ["Allow WiFi Monitor under System Settings > Privacy & Security > Local Network, then record again.",
-                              "If it's already allowed, let the router answer pings from your home network."]))
+                              "If it's already allowed, let the router answer pings from your home network."], sources: sources))
         }
         return found
     }
@@ -339,53 +427,115 @@ public struct Diagnosis {
 
     private func accessPoints() -> [Finding] {
         guard let unifi else { return [] }
+        let sources = [CheckSource(unifi)]
         var found: [Finding] = []
         for ap in unifi.accessPoints {
             guard ap.online else {
-                found.append(Finding(id: "offline-\(ap.id)", severity: .critical, title: "\(ap.name) is offline",
+                found.append(Finding(
+                    .offline, ap.id, severity: .critical, title: "\(ap.name) is offline",
                                      evidence: "UniFi reports that this access point isn't connected.",
-                                     suggestions: ["Check its power and network cable."]))
+                                     suggestions: ["Check its power and network cable."], sources: sources, accessPointID: ap.id))
                 continue
             }
             for radio in ap.radios {
                 let tag = "\(ap.id)-\(radio.band.rawValue)"
                 if let used = radio.utilizationPercent, used >= 60 {
                     found.append(Finding(
-                        id: "busy-\(tag)", severity: used >= 80 ? .critical : .warning,
+                        .busy, tag, severity: used >= 80 ? .critical : .warning,
                         title: "\(ap.name): \(radio.band.rawValue) airtime is nearly used up",
                         evidence: "Channel \(radio.channel.map(String.init) ?? "?") is busy \(Self.number(used))% of the time\(radio.clientCount.map { ", with \(Self.count($0, "device", "devices"))" } ?? "").",
-                        suggestions: ["Change to a quieter channel, or a narrower one.", "Move busy devices to another band, or wire them."]))
+                        suggestions: ["Change to a quieter channel, or a narrower one.", "Move busy devices to another band, or wire them."], sources: sources, accessPointID: ap.id, band: radio.band))
                 }
                 if let retries = radio.retriesPercent, retries >= 20 {
                     found.append(Finding(
-                        id: "retries-\(tag)", severity: .warning, title: "\(ap.name): many repeated transmissions on \(radio.band.rawValue)",
+                        .retries, tag, severity: .warning, title: "\(ap.name): many repeated transmissions on \(radio.band.rawValue)",
                         evidence: "\(Self.number(retries))% of transmissions had to be sent again. Under 10% is healthy.",
-                        suggestions: ["This comes from interference or distant devices. Try another channel first, then check which devices have weak signal."]))
+                        suggestions: ["This comes from interference or distant devices. Try another channel first, then check which devices have weak signal."], sources: sources, accessPointID: ap.id, band: radio.band))
                 }
                 if radio.band == .ghz2, radio.powerMode == "high" {
                     found.append(Finding(
-                        id: "power-\(tag)", severity: .info, title: "\(ap.name): 2.4 GHz power is on High",
+                        .power, tag, severity: .info, title: "\(ap.name): 2.4 GHz power is on High",
                         evidence: "Strong 2.4 GHz tempts devices to stay on the slow band and on distant access points.",
-                        suggestions: ["Try Low or Medium. Check afterwards that smart home devices at the edges still connect."]))
+                        suggestions: ["Try Low or Medium. Check afterwards that smart home devices at the edges still connect."], sources: sources, accessPointID: ap.id, band: radio.band))
                 }
                 if radio.band == .ghz2, let width = radio.widthMHz, width > 20 {
                     found.append(Finding(
-                        id: "width-\(tag)", severity: .warning, title: "\(ap.name): 2.4 GHz channel is too wide",
-                        evidence: "It's set to \(width) MHz, which covers most of the band.", suggestions: ["Set 2.4 GHz to 20 MHz."]))
+                        .width, tag, severity: .warning, title: "\(ap.name): 2.4 GHz channel is too wide",
+                        evidence: "It's set to \(width) MHz, which covers most of the band.", suggestions: ["Set 2.4 GHz to 20 MHz."], sources: sources, accessPointID: ap.id, band: radio.band))
                 }
             }
             if ap.wirelessUplink == true {
                 found.append(Finding(
-                    id: "mesh-\(ap.id)", severity: .info, title: "\(ap.name) connects by wireless mesh",
+                    .mesh, ap.id, severity: .info, title: "\(ap.name) connects by wireless mesh",
                     evidence: "Its traffic crosses the air twice, which can halve speed and adds delay.",
-                    suggestions: ["Run a network cable to it if you can. Over coax wiring, MoCA adapters work well."]))
+                    suggestions: ["Run a network cable to it if you can. Over coax wiring, MoCA adapters work well."], sources: sources, accessPointID: ap.id))
             }
             if ap.firmwareUpdatable {
-                found.append(Finding(id: "firmware-\(ap.id)", severity: .info, title: "\(ap.name) has a firmware update",
-                                     evidence: "Reported by UniFi.", suggestions: ["Read the release notes, then update when nobody needs the network."]))
+                found.append(Finding(
+                    .firmware, ap.id, severity: .info, title: "\(ap.name) has a firmware update",
+                                     evidence: "Reported by UniFi.", suggestions: ["Read the release notes, then update when nobody needs the network."], sources: sources, accessPointID: ap.id))
             }
         }
         return found
+    }
+
+    // MARK: What a check can tell
+
+    /// Long enough for a problem that comes and goes to show up.
+    static let conclusiveRecording: TimeInterval = 1800
+
+    /// The current checks that would have seen this problem if it were still there. One that
+    /// skipped the test, or was made elsewhere, says nothing about it.
+    func sources(ableToSee finding: Finding) -> [CheckSource] {
+        func measured(_ canTell: (RoomSummary) -> Bool) -> [CheckSource] {
+            rooms.filter { (finding.roomIDs.isEmpty || finding.roomIDs.contains($0.id)) && canTell($0) }.map { CheckSource($0.measurement) }
+        }
+        func tested(_ room: RoomSummary) -> Bool { room.measurement.speed != nil && !room.measurement.otherRouteActive }
+        func recordings(_ canTell: (Recording) -> Bool) -> [CheckSource] { self.recordings.filter(canTell).map { CheckSource($0) } }
+        func watched(_ canTell: (Recording) -> Bool = { _ in true }) -> [CheckSource] {
+            recordings { $0.kind == .watch && $0.duration >= Self.conclusiveRecording && canTell($0) }
+        }
+        func radio(_ canTell: (AccessPoint, AccessPoint.Radio?) -> Bool) -> [CheckSource] {
+            guard let unifi, let ap = unifi.accessPoints.first(where: { $0.id == finding.accessPointID }) else { return [] }
+            return canTell(ap, ap.radios.first { $0.band == finding.band }) ? [CheckSource(unifi)] : []
+        }
+
+        switch finding.topic {
+        case .sticky:
+            return measured { RoomRoaming(room: $0, directory: directory) != nil }
+                + walkScans.filter { finding.roomIDs.contains($0.scan.roomID) && RoomRoaming(link: $0.scan.link, heard: $0.scan.heard, directory: directory) != nil }.map(\.source)
+        // Being on the wrong access point takes the place of a weak signal.
+        case .weak: return measured { betterAccessPoint(for: $0) == nil }
+        case .band: return measured { room in room.link.band.map { $0 != .ghz2 } ?? false || room.measurement.heard.contains { $0.ssid != nil && $0.ssid == room.link.ssid } }
+        case .noise: return measured { $0.noise != nil && $0.rssi > -70 }
+        case .link: return measured { ($0.measurement.gatewayPing?.sent ?? 0) > 0 }
+        case .slow: return measured { tested($0) && $0.rssi > -70 && betterAccessPoint(for: $0) == nil }
+        case .dns: return measured { $0.measurement.dns != nil && ($0.measurement.internetPing?.received ?? 0) > 0 }
+        case .crowded, .ownOverlap: return measured { $0.link.band != nil && $0.link.bssid != nil && !$0.measurement.heard.isEmpty }
+        case .oddChannel: return measured { $0.link.channel != nil }
+        case .internetLimit:
+            // Any room can show that the connection is faster than it seemed.
+            let all = rooms.filter(tested)
+            return all.count >= 2 ? all.map { CheckSource($0.measurement) } : []
+        case .bufferbloat: return rooms.filter { tested($0) && $0.rssi > -70 && $0.measurement.speed?.responsivenessRPM != nil }.map { CheckSource($0.measurement) }
+        case .internetLoss: return measured { $0.measurement.internetPing != nil && ($0.measurement.gatewayPing?.received ?? 0) > 0 }
+        case .lateRoam, .roamGap:
+            return recordings { recording in
+                recording.kind == .walk && RecordingAnalysis.events(in: recording, directory: directory).contains {
+                    if case .roam(let roam) = $0.kind { return roam.betweenAccessPoints } else { return false }
+                }
+            }
+        case .bouncing, .disconnects: return watched()
+        case .routerDrops, .internetDrops: return watched { $0.points.contains { $0.gateway.ms != nil } }
+        case .unexplainedDrops, .patchy, .delayed: return watched { $0.points.contains { $0.internet != .notRun } }
+        case .dnsDrops: return watched { $0.points.contains { $0.dns?.ms != nil } }
+        case .offline, .firmware: return radio { _, _ in true }
+        case .mesh: return radio { ap, _ in ap.online && ap.wirelessUplink != nil }
+        case .busy: return radio { ap, radio in ap.online && radio?.utilizationPercent != nil }
+        case .retries: return radio { ap, radio in ap.online && radio?.retriesPercent != nil }
+        case .power: return radio { ap, radio in ap.online && radio?.powerMode != nil }
+        case .width: return radio { ap, radio in ap.online && radio?.widthMHz != nil }
+        }
     }
 
     // MARK: Wording
@@ -405,4 +555,8 @@ public struct Diagnosis {
         let longest = events.map(\.duration).max() ?? 0
         return "\(count(events.count, "time", "times")), the longest for about \(number(longest)) seconds."
     }
+}
+
+private extension Finding {
+    var lastSource: Date { sources.map(\.date).max() ?? .distantPast }
 }

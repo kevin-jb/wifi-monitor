@@ -20,6 +20,11 @@ public enum DemoData {
         ],
         thisMacAccessPointID: "ap-hall", thisMacSignalAtAP: -61, hasExtendedStats: true)
 
+    /// Problems shown as fixed between the two rounds of measurements.
+    public static func fixes(_ rooms: [Room]) -> [(issue: Issue.ID, note: String)] {
+        rooms.prefix(1).map { ("link-\($0.id.uuidString)", "Moved the hallway access point out of the cupboard") }
+    }
+
     public static func data(now: Date = Date()) -> SavedData {
         let neighbours = (0..<5).map {
             HeardNetwork(ssid: "Neighbour \($0 + 1)", bssid: "06:0\($0):00:00:00:01", rssi: -66 - $0 * 3, channel: 6, band: .ghz2, widthMHz: 20)
@@ -39,18 +44,20 @@ public enum DemoData {
         for (index, s) in specs.enumerated() {
             let room = Room(name: s.name)
             data.rooms.append(room)
-            for (age, shift) in [(3.0, -3), (0.0, 0)] {
+            for (age, shift) in [(3.0, s.name == "Kitchen" ? -11 : -3), (0.0, 0)] {
+                // The living room had a problem that has been fixed since.
+                let lost = age > 0 && index == 0 ? 4 : s.lost
                 let date = now.addingTimeInterval(-age * 86_400 - Double(600 - index * 90))
                 let is2 = s.bssid == hallway2
                 let samples = (0..<15).map { i in
                     WifiSample(date: date.addingTimeInterval(Double(i)), ssid: ssid, bssid: s.bssid, rssi: s.rssi + shift + [0, 1, -1, 0, 2][i % 5],
                                noise: -93, txRateMbps: s.rate, channel: is2 ? 6 : 44, band: is2 ? .ghz2 : .ghz5, widthMHz: is2 ? 20 : 80, phyMode: "Wi-Fi 6")
                 }
-                let times = (0..<(50 - s.lost)).map { s.rtt + ($0 % 2 == 0 ? 0 : s.wobble) }
+                let times = (0..<(50 - lost)).map { s.rtt + ($0 % 2 == 0 ? 0 : s.wobble) }
                 data.measurements.append(RoomMeasurement(
                     roomID: room.id, date: date, samples: samples,
-                    gatewayPing: PingResult(host: "192.168.1.1", sent: 50, received: 50 - s.lost, timesMs: times),
-                    internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50 - s.lost, timesMs: times.map { $0 + 11 }),
+                    gatewayPing: PingResult(host: "192.168.1.1", sent: 50, received: 50 - lost, timesMs: times),
+                    internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50 - lost, timesMs: times.map { $0 + 11 }),
                     speed: SpeedResult(downMbps: s.down, upMbps: s.up, responsivenessRPM: 720, idleLatencyMs: s.rtt + 11),
                     heard: s.own + neighbours))
             }

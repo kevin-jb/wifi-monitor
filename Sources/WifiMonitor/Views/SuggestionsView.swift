@@ -15,7 +15,7 @@ struct SuggestionsView: View {
                     Spacer()
                     Button("Export Report…") { exporting = true }.disabled(model.summaries.isEmpty)
                 }
-                if model.findings.isEmpty {
+                if model.issues.filter { $0.status == .open }.map(\.finding).isEmpty {
                     if model.summaries.isEmpty && model.recordings.isEmpty {
                         ContentUnavailableView("Nothing measured yet", systemImage: "lightbulb", description: Text("Measure a few rooms first, including the one nearest your router."))
                             .frame(minHeight: 300)
@@ -26,7 +26,7 @@ struct SuggestionsView: View {
                     Text("Change one thing at a time, then measure the same rooms again to see whether it helped.").foregroundStyle(.secondary)
                 }
                 ForEach([Finding.Severity.critical, .warning, .info], id: \.self) { severity in
-                    let group = model.findings.filter { $0.severity == severity }
+                    let group = model.issues.filter { $0.status == .open }.map(\.finding).filter { $0.severity == severity }
                     if !group.isEmpty {
                         heading(severity, count: group.count)
                         ForEach(group) { FindingCard(finding: $0) }
@@ -36,7 +36,7 @@ struct SuggestionsView: View {
             .padding(20)
         }
         .fileExporter(isPresented: $exporting,
-                      document: TextFile(text: Report.markdown(rooms: model.summaries, findings: model.findings, directory: model.directory)),
+                      document: TextFile(text: Report.markdown(rooms: model.summaries, findings: model.issues.filter { $0.status == .open }.map(\.finding), directory: model.directory)),
                       contentType: UTType(filenameExtension: "md") ?? .plainText, defaultFilename: "Wi-Fi report") { result in
             if case .failure(let error) = result { model.errorMessage = error.localizedDescription }
         }
