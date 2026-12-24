@@ -63,6 +63,12 @@ final class DiagnosisTests: XCTestCase {
         XCTAssertEqual(ids([summary(heard: several), summary(width: 40, heard: several)]), ["crowded-5 GHz-44-40", "crowded-5 GHz-44-80"])
     }
 
+    func testCrowdedChannelAdviceNamesItsBand() {
+        let several = (0..<3).map { HeardNetwork(ssid: "N", bssid: "10:2\($0):33:44:55:00", rssi: -60, channel: 37, band: .ghz6, widthMHz: 20) }
+        let found = Diagnosis(rooms: [summary(channel: 37, band: .ghz6, width: 20, heard: several)]).findings()
+        XCTAssertEqual(found.first?.suggestions.first, "Move to another 6 GHz channel.")
+    }
+
     func testOwnAccessPointsOverlap() {
         let own = HeardNetwork(ssid: "Home", bssid: office, rssi: -60, channel: 36, band: .ghz5, widthMHz: 80)
         let found = ids([summary(heard: [own])])

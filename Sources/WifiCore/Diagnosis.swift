@@ -153,7 +153,7 @@ public struct Diagnosis {
                     ? ["Use 2.4 GHz only on channels 1, 6 or 11, at 20 MHz width. Pick whichever has the fewest strong neighbours.",
                        "Move devices that support it to 5 or 6 GHz."]
                     : [key.width > 40 ? "Reduce channel width from \(key.width) to 40 MHz. Peak speed drops, but there are more clear channels to choose from."
-                                      : "Move to another 5 GHz channel.",
+                                      : "Move to another \(key.band.rawValue) channel.",
                        "Run a channel scan in UniFi (Radios or Wi-Fi AI, depending on version) and pick a quieter channel."])
         }
         found += ownOverlap.sorted { $0.key < $1.key }.map { id, value in
