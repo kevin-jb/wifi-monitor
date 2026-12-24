@@ -1,4 +1,4 @@
-/// What each measure means, shown when the pointer rests on it. Thresholds match
+/// What each measure means, shown by the info button next to it. Thresholds match
 /// `Grade` and `Diagnosis` in WifiCore: change them together.
 enum MeasureHelp {
     // Wi-Fi link

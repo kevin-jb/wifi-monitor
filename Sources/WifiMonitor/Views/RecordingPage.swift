@@ -75,7 +75,7 @@ private struct RecordingDetail: View {
                 Stat(title: "Typical router delay", value: format(Stats.median(delays), "ms"), help: MeasureHelp.routerDelay)
                 Stat(title: "Slowest 5% above", value: format(Stats.percentile(delays, 0.95), "ms"), help: MeasureHelp.slowestDelay)
             }
-            InfoTitle("Signal").font(.headline).help(MeasureHelp.signalChart)
+            InfoTitle("Signal", help: MeasureHelp.signalChart).font(.headline)
             SignalChart(points: recording.points, events: events, directory: model.directory).frame(height: 260)
         }
         Card {

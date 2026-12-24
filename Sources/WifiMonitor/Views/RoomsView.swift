@@ -94,10 +94,8 @@ struct ScoreLabel: View {
             Label { Text("\(summary.score) \(summary.grade.rawValue)").monospacedDigit() } icon: {
                 Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color)
             }
-            InfoMark().imageScale(.small)
+            InfoButton(help: MeasureHelp.score)
         }
-        .contentShape(Rectangle())
-        .help(MeasureHelp.score)
     }
 }
 
@@ -191,7 +189,7 @@ private struct RoomDetail: View {
         let networks = Array(summary.measurement.heard.prefix(15).enumerated())
         if !networks.isEmpty {
             Card {
-                InfoTitle("Strongest networks heard here").font(.headline).help(MeasureHelp.heardNetworks)
+                InfoTitle("Strongest networks heard here", help: MeasureHelp.heardNetworks).font(.headline)
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
                     ForEach(networks, id: \.offset) { _, network in
                         GridRow {

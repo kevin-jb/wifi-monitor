@@ -58,34 +58,47 @@ struct Stat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            InfoTitle(title).font(.caption).foregroundStyle(.secondary)
+            InfoTitle(title, help: help).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .help(help)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A title with a small mark showing that resting the pointer here explains it.
-/// Add `.help` to the view that should respond.
+/// A title with a button that explains it.
 struct InfoTitle: View {
     var title: String
+    var help: String
 
-    init(_ title: String) { self.title = title }
+    init(_ title: String, help: String) { self.title = title; self.help = help }
 
     var body: some View {
         HStack(spacing: 4) {
             Text(title).lineLimit(1).minimumScaleFactor(0.7)
-            InfoMark().imageScale(.small)
+            InfoButton(help: help)
         }
     }
 }
 
-struct InfoMark: View {
+/// Opens an explanation on click, because tooltips are slow to appear.
+struct InfoButton: View {
+    var help: String
+    @ViewState private var isOpen = false
+
     var body: some View {
-        Image(systemName: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
+        Button { isOpen.toggle() } label: {
+            // A fixed size, so that it's as easy to hit next to a caption as next to a headline.
+            Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(.secondary)
+                .padding(5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(-5) // The larger click area shouldn't push the layout apart.
+        .accessibilityLabel("Explain")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            Text(help).font(.body).foregroundStyle(.primary)
+                .frame(width: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(14)
+        }
     }
 }
 

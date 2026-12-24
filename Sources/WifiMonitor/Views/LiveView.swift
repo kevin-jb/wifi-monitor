@@ -10,7 +10,7 @@ struct LiveView: View {
                 if let sample = model.live.last?.sample {
                     reading(sample)
                     Card {
-                        InfoTitle("Signal, last 3 minutes").font(.headline).help(MeasureHelp.signalChart)
+                        InfoTitle("Signal, last 3 minutes", help: MeasureHelp.signalChart).font(.headline)
                         SignalChart(points: model.live, directory: model.directory).frame(height: 260)
                     }
                 } else {
@@ -31,11 +31,9 @@ struct LiveView: View {
                 Text("dBm").font(.title3).foregroundStyle(.secondary)
                 Label { Text("\(grade.rawValue) signal") } icon: { Image(systemName: grade.symbol).foregroundStyle(grade.color) }
                     .font(.title3)
-                InfoMark()
+                InfoButton(help: MeasureHelp.signal)
                 Spacer()
             }
-            .contentShape(Rectangle())
-            .help(MeasureHelp.signal)
             .accessibilityElement(children: .combine)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
                 Stat(title: "Network", value: sample.ssid ?? "Hidden by macOS", help: MeasureHelp.network)
