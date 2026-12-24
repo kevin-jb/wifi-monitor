@@ -57,11 +57,13 @@ private struct RoomCard: View {
             if let summary {
                 let m = summary.measurement
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    Stat(title: "Signal", value: "\(summary.rssi) dBm")
-                    Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"))
-                    Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"))
-                    Stat(title: "Lost packets", value: format(m.gatewayPing?.lossPercent, "%"))
+                    Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
+                    Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"), help: MeasureHelp.download)
+                    Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
+                    Stat(title: "Lost packets", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
                 }
+                // The card only has room for problems. The details also say when it's fine.
+                if let roaming = RoomRoaming(room: summary, directory: model.directory), roaming != .fine { RoamingNotice(roaming: roaming) }
             } else {
                 Text("Not measured yet").foregroundStyle(.secondary)
             }
@@ -90,10 +92,12 @@ struct ScoreLabel: View {
     var summary: RoomSummary
 
     var body: some View {
-        Label { Text("\(summary.score) \(summary.grade.rawValue)").monospacedDigit() } icon: {
-            Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color)
+        HStack(spacing: 4) {
+            Label { Text("\(summary.score) \(summary.grade.rawValue)").monospacedDigit() } icon: {
+                Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color)
+            }
+            InfoButton(help: MeasureHelp.score)
         }
-        .help("Out of 100, from signal, stability, and speed compared with your best room.")
     }
 }
 
@@ -121,6 +125,7 @@ private struct RoomDetail: View {
                     }
                     if let summary {
                         latest(summary)
+                        accessPoints(summary)
                         history(model.measurements(of: room))
                         heard(summary)
                     } else {
@@ -145,23 +150,33 @@ private struct RoomDetail: View {
         return Card {
             Text("Latest, \(m.date.formatted(date: .abbreviated, time: .shortened))").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 14) {
-                Stat(title: "Signal", value: "\(summary.rssi) dBm")
-                Stat(title: "Margin over noise", value: summary.snr.map { "\($0) dB" } ?? "–")
-                Stat(title: "Access point", value: model.directory.label(summary.link.bssid))
-                Stat(title: "Band", value: summary.link.band?.rawValue ?? "–")
-                Stat(title: "Channel", value: summary.link.channel.map(String.init) ?? "–")
-                Stat(title: "Link speed", value: format(summary.txRateMbps, "Mbps"))
-                Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"))
-                Stat(title: "Router jitter", value: format(m.gatewayPing?.jitterMs, "ms"))
-                Stat(title: "Lost to router", value: format(m.gatewayPing?.lossPercent, "%"))
-                Stat(title: "Lost to internet", value: format(m.internetPing?.lossPercent, "%"))
-                Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"))
-                Stat(title: "Upload", value: format(m.speed?.upMbps, "Mbps"))
+                Stat(title: "Signal", value: "\(summary.rssi) dBm", help: MeasureHelp.signal, grade: .signal(summary.rssi))
+                Stat(title: "Margin over noise", value: summary.snr.map { "\($0) dB" } ?? "–", help: MeasureHelp.noiseMargin)
+                Stat(title: "Access point", value: model.directory.label(summary.link.bssid), help: MeasureHelp.accessPoint)
+                Stat(title: "Band", value: summary.link.band?.rawValue ?? "–", help: MeasureHelp.band)
+                Stat(title: "Channel", value: summary.link.channel.map(String.init) ?? "–", help: MeasureHelp.channel)
+                Stat(title: "Link speed", value: format(summary.txRateMbps, "Mbps"), help: MeasureHelp.linkSpeed)
+                Stat(title: "Router delay", value: format(m.gatewayPing?.medianMs, "ms"), help: MeasureHelp.routerDelay)
+                Stat(title: "Router jitter", value: format(m.gatewayPing?.jitterMs, "ms"), help: MeasureHelp.routerJitter)
+                Stat(title: "Lost to router", value: format(m.gatewayPing?.lossPercent, "%"), help: MeasureHelp.routerLoss)
+                Stat(title: "Lost to internet", value: format(m.internetPing?.lossPercent, "%"), help: MeasureHelp.internetLoss)
+                Stat(title: "Download", value: format(m.speed?.downMbps, "Mbps"), help: MeasureHelp.download)
+                Stat(title: "Upload", value: format(m.speed?.upMbps, "Mbps"), help: MeasureHelp.upload)
             }
             if m.otherRouteActive {
                 Notice(text: "Ethernet or a VPN was active, so the speed result isn't used for suggestions.", symbol: "exclamationmark.triangle")
             }
             ForEach(m.problems, id: \.self) { Notice(text: $0, symbol: "exclamationmark.triangle") }
+        }
+    }
+
+    @ViewBuilder private func accessPoints(_ summary: RoomSummary) -> some View {
+        if !summary.measurement.heard.isEmpty {
+            Card {
+                InfoTitle("Your access points here", help: MeasureHelp.accessPointScan).font(.headline)
+                if let roaming = RoomRoaming(room: summary, directory: model.directory) { RoamingNotice(roaming: roaming) }
+                AccessPointList(scan: AccessPointScan(date: summary.measurement.date, heard: summary.measurement.heard, link: summary.link))
+            }
         }
     }
 
@@ -171,11 +186,14 @@ private struct RoomDetail: View {
                 Text("Every measurement").font(.headline)
                 Table(all.reversed()) {
                     TableColumn("When") { Text($0.date, format: .dateTime.month().day().hour().minute()) }
-                    TableColumn("Signal") { m in Text(Stats.median(m.samples.map(\.rssi)).map { "\($0) dBm" } ?? "–") }
-                    TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")) }
-                    TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")) }
-                    TableColumn("Down") { Text(format($0.speed?.downMbps, "Mbps")) }
-                    TableColumn("Up") { Text(format($0.speed?.upMbps, "Mbps")) }
+                    TableColumn("Signal") { m in
+                        let rssi = Stats.median(m.samples.map(\.rssi))
+                        Text(rssi.map { "\($0) dBm" } ?? "–").foregroundStyle(rssi.map { Grade.signal($0).textColor } ?? .primary).help(MeasureHelp.signal)
+                    }
+                    TableColumn("Router delay") { Text(format($0.gatewayPing?.medianMs, "ms")).help(MeasureHelp.routerDelay) }
+                    TableColumn("Lost") { Text(format($0.gatewayPing?.lossPercent, "%")).help(MeasureHelp.routerLoss) }
+                    TableColumn("Down") { Text(format($0.speed?.downMbps, "Mbps")).help(MeasureHelp.download) }
+                    TableColumn("Up") { Text(format($0.speed?.upMbps, "Mbps")).help(MeasureHelp.upload) }
                 }
                 .monospacedDigit()
                 .frame(height: min(CGFloat(all.count) * 28 + 40, 260))
@@ -187,13 +205,13 @@ private struct RoomDetail: View {
         let networks = Array(summary.measurement.heard.prefix(15).enumerated())
         if !networks.isEmpty {
             Card {
-                Text("Strongest networks heard here").font(.headline)
+                InfoTitle("Strongest networks heard here", help: MeasureHelp.heardNetworks).font(.headline)
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
                     ForEach(networks, id: \.offset) { _, network in
                         GridRow {
                             Text(network.ssid ?? "Hidden network").fontWeight(network.ssid == summary.link.ssid ? .semibold : .regular)
                             Text(model.directory.name(network.bssid) ?? "").foregroundStyle(.secondary)
-                            Text("\(network.rssi) dBm").monospacedDigit()
+                            Text("\(network.rssi) dBm").monospacedDigit().foregroundStyle(Grade.signal(network.rssi).textColor)
                             Text("\(network.band.rawValue), channel \(network.channel)").foregroundStyle(.secondary)
                         }
                     }

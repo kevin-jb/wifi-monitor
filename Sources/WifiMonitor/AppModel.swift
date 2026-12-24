@@ -5,7 +5,7 @@ import WifiCore
 @MainActor @Observable
 final class AppModel {
     enum Stage: String {
-        case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Listening for nearby networks"
+        case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Scanning for access points"
     }
     struct Measuring: Equatable { var room: Room; var stage: Stage }
 
@@ -14,6 +14,11 @@ final class AppModel {
         case needsTrust(UntrustedCertificate)
         case failed(String)
     }
+
+    /// Progress of the scan made once per room visit.
+    enum WalkScan: Equatable { case waiting(seconds: Int), scanning, done, failed }
+    /// Long enough for the Mac to settle on an access point after entering a room.
+    private static let walkScanDelay = 30.0
 
     let isDemo: Bool
     let location = LocationPermission()
@@ -26,9 +31,16 @@ final class AppModel {
 
     /// The last few minutes of readings. A nil sample means not connected.
     private(set) var live: [RecordingPoint] = []
+    /// Every access point in `live` since launch, in the order first used. Outlasts the
+    /// readings, so that a chart colour stays with its access point.
+    private(set) var liveBSSIDs: [String] = []
+    /// Only made when asked for, because scanning briefly interrupts Wi-Fi.
+    private(set) var accessPointScan: AccessPointScan?
+    private(set) var isScanning = false
     private(set) var measuring: Measuring?
     private(set) var recording: Recording?
     var walkRoom: UUID?
+    private(set) var walkScan: WalkScan?
     var errorMessage: String?
 
     private(set) var console: Console = .off
@@ -51,10 +63,10 @@ final class AppModel {
             recordings = [DemoData.walk(rooms: saved.rooms)]
             snapshot = DemoData.snapshot
             console = .connected
-            live = recordings[0].points.enumerated().map { index, point in
+            for (index, point) in recordings[0].points.enumerated() {
                 var point = point
                 point.date = Date().addingTimeInterval(Double(index - 90))
-                return point
+                addLive(point)
             }
         } else {
             do { saved = try store.load() } catch {
@@ -74,11 +86,16 @@ final class AppModel {
             Task { await connect(address: consoleAddress, key: key) }
         }
         while !Task.isCancelled {
-            live.append(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
-            live.removeFirst(max(0, live.count - 180))
+            addLive(RecordingPoint(date: Date(), sample: await WifiReader.sample()))
             try? await Task.sleep(for: .seconds(1))
         }
         started = false
+    }
+
+    private func addLive(_ point: RecordingPoint) {
+        live.append(point)
+        live.removeFirst(max(0, live.count - 180))
+        if let bssid = point.sample?.bssid, !liveBSSIDs.contains(bssid) { liveBSSIDs.append(bssid) }
     }
 
     private func refresh() {
@@ -125,7 +142,7 @@ final class AppModel {
 
     // MARK: Measuring
 
-    var isBusy: Bool { measuring != nil || recording != nil }
+    var isBusy: Bool { measuring != nil || recording != nil || isScanning }
 
     func measure(_ room: Room, speedTest: Bool) {
         guard !isBusy, !isDemo else { return }
@@ -145,7 +162,7 @@ final class AppModel {
     func cancelMeasuring() { measureTask?.cancel() }
 
     private struct NotConnected: LocalizedError {
-        var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then measure again." }
+        var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then try again." }
     }
 
     private func runMeasurement(_ room: Room, speedTest: Bool) async throws -> RoomMeasurement {
@@ -200,6 +217,29 @@ final class AppModel {
         saved.learnedAccessPoints[bssid] = ap.name
     }
 
+    // MARK: Access points
+
+    func scanAccessPoints() async {
+        guard !isBusy else { return }
+        if isDemo {
+            // The office, where the demo's live readings end.
+            guard let link = live.last?.sample, let room = saved.rooms.dropFirst(2).first, let heard = measurements(of: room).last?.heard else { return }
+            accessPointScan = AccessPointScan(date: Date(), heard: heard, link: link)
+            return
+        }
+        isScanning = true
+        defer { isScanning = false }
+        do {
+            let heard = try await WifiReader.scan()
+            guard let link = await WifiReader.sample() else { throw NotConnected() }
+            accessPointScan = AccessPointScan(date: Date(), heard: heard, link: link)
+        } catch let error as NotConnected {
+            errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = "macOS refused to scan for access points. Wait a minute, then try again."
+        }
+    }
+
     // MARK: Recording
 
     func startRecording(_ kind: Recording.Kind) {
@@ -209,24 +249,64 @@ final class AppModel {
             return
         }
         let interval = kind == .walk ? 1.0 : 5.0
-        walkRoom = nil
         recording = Recording(kind: kind, intervalSeconds: interval)
         // Keeps the Mac from idling to sleep mid-recording. The display may still sleep.
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
         recordTask = Task {
             defer { ProcessInfo.processInfo.endActivity(activity) }
+            var visit: (room: UUID, since: Date, scanned: Bool)?
             while !Task.isCancelled {
                 let began = Date()
+                let room = kind == .walk ? walkRoom : nil
+                if room != visit?.room { visit = room.map { ($0, began, false) } }
+                // A scan takes the radio off its channel, so lost replies would mean nothing.
+                let isQuiet = isScanning
                 // Read each time, because the router can change when Wi-Fi reconnects.
                 let gateway = Route.current(interface: interface).gateway
-                async let router = NetworkTests.probe(gateway, interface: interface)
-                async let internet = NetworkTests.probe(NetworkTests.internetHost, interface: interface)
-                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: walkRoom)
+                async let router: Probe = isQuiet ? .notRun : NetworkTests.probe(gateway, interface: interface)
+                async let internet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.internetHost, interface: interface)
+                let point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room)
                 if Task.isCancelled { break }
                 recording?.points.append(point)
+                if let current = visit, current.room == walkRoom {
+                    let left = Self.walkScanDelay - Date().timeIntervalSince(current.since)
+                    if !current.scanned {
+                        if left > 0 {
+                            walkScan = .waiting(seconds: Int(left.rounded(.up)))
+                        } else if !isScanning {
+                            visit?.scanned = true
+                            scanDuringWalk(in: current.room)
+                        }
+                    }
+                } else {
+                    walkScan = nil
+                }
                 if let recording, recording.points.count % 60 == 0 { persist(recording) }
                 try? await Task.sleep(for: .seconds(max(0, interval - Date().timeIntervalSince(began))))
             }
+        }
+    }
+
+    private func scanDuringWalk(in room: UUID) {
+        guard let id = recording?.id, var link = recording?.points.last?.sample else {
+            walkScan = .failed
+            return
+        }
+        // Single readings jump around, so judge by the last few.
+        let recent = recording?.points.suffix(5).compactMap(\.sample).filter { $0.bssid == link.bssid }.map(\.rssi) ?? []
+        link.rssi = Stats.median(recent) ?? link.rssi
+        let date = Date()
+        walkScan = .scanning
+        isScanning = true
+        Task {
+            defer { isScanning = false }
+            let heard = (try? await WifiReader.scan()) ?? []
+            // If you've moved on, the result no longer describes the room.
+            guard recording?.id == id, walkRoom == room else { return }
+            // Read first: reading `recording` while assigning into it crashes.
+            let earlier = recording?.scans ?? []
+            recording?.scans = earlier + [RoomScan(date: date, roomID: room, link: link, heard: heard)]
+            walkScan = heard.isEmpty ? .failed : .done
         }
     }
 
@@ -234,6 +314,8 @@ final class AppModel {
         recordTask?.cancel()
         guard let finished = recording else { return }
         recording = nil
+        walkRoom = nil
+        walkScan = nil
         guard finished.points.count > 1 else { return }
         persist(finished)
         recordings.insert(finished, at: 0)

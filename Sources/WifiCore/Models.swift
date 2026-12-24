@@ -165,6 +165,24 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
     public var routerLost: Bool { gateway == .lost && internet.ms == nil }
 }
 
+/// The access points heard from one room during a walk.
+public struct RoomScan: Codable, Equatable, Sendable {
+    /// When the scan started.
+    public var date: Date
+    public var roomID: UUID
+    /// The Mac's link just before the scan, which can itself make the Mac switch.
+    public var link: WifiSample
+    /// Empty if the scan failed.
+    public var heard: [HeardNetwork]
+
+    public init(date: Date, roomID: UUID, link: WifiSample, heard: [HeardNetwork]) {
+        self.date = date
+        self.roomID = roomID
+        self.link = link
+        self.heard = heard
+    }
+}
+
 /// A continuous recording: a walk through the house, or a long watch for drops.
 public struct Recording: Codable, Identifiable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case walk, watch }
@@ -173,6 +191,8 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
     public var kind: Kind
     public var intervalSeconds: Double
     public var points: [RecordingPoint]
+    /// Optional, because recordings saved by earlier versions have none.
+    public var scans: [RoomScan]?
 
     public init(id: UUID = UUID(), kind: Kind, intervalSeconds: Double, points: [RecordingPoint] = []) {
         self.id = id

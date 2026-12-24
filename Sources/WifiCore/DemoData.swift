@@ -74,6 +74,15 @@ public enum DemoData {
                 internet: lost ? .lost : .reply(ms: 16 + Double(i % 5)),
                 roomID: rooms.isEmpty ? nil : rooms[min(i / 30, rooms.count - 1)].id))
         }
+        if rooms.count >= 3 {
+            recording.scans = [(28, -61, -78), (58, -76, -58), (88, -80, -55)].enumerated().map { index, scan in
+                let point = recording.points[scan.0]
+                return RoomScan(date: point.date, roomID: rooms[index].id, link: point.sample!, heard: [
+                    HeardNetwork(ssid: ssid, bssid: hallway5, rssi: scan.1, channel: 44, band: .ghz5, widthMHz: 80),
+                    HeardNetwork(ssid: ssid, bssid: office5, rssi: scan.2, channel: 157, band: .ghz5, widthMHz: 80),
+                ])
+            }
+        }
         return recording
     }
 }

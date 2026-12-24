@@ -38,7 +38,56 @@ public struct RecordingEvent: Identifiable, Equatable, Sendable {
     public var duration: TimeInterval { end.timeIntervalSince(start) }
 }
 
+/// An unbroken stretch of a walk spent in one room.
+public struct RoomVisit: Identifiable, Equatable, Sendable {
+    public struct Switch: Equatable, Sendable {
+        /// Seconds since entering the room.
+        public var after: TimeInterval
+        public var roam: RecordingEvent.Roam
+    }
+
+    public var roomID: UUID
+    public var start: Date
+    public var end: Date
+    /// Nil if Wi-Fi was never connected during the visit.
+    public var typical: Int?
+    public var weakest: Int?
+    /// The access point in use at the end.
+    public var lastBSSID: String?
+    /// Moves to another access point, not between bands of the same one.
+    public var switches: [Switch]
+    public var scan: RoomScan?
+
+    public var id: Date { start }
+}
+
 public enum RecordingAnalysis {
+    /// `events` are the recording's own, from `events(in:directory:)`.
+    public static func visits(in recording: Recording, events: [RecordingEvent]) -> [RoomVisit] {
+        var stretches: [(room: UUID, points: [RecordingPoint], end: Date)] = []
+        var previous: UUID?
+        for point in recording.points {
+            // A visit lasts until the next room is chosen.
+            if previous != nil { stretches[stretches.count - 1].end = point.date }
+            if let room = point.roomID {
+                if room == previous { stretches[stretches.count - 1].points.append(point) } else { stretches.append((room, [point], point.date)) }
+            }
+            previous = point.roomID
+        }
+        return stretches.map { room, points, end in
+            let start = points[0].date, last = points[points.count - 1].date
+            let samples = points.compactMap(\.sample)
+            return RoomVisit(
+                roomID: room, start: start, end: end,
+                typical: Stats.median(samples.map(\.rssi)), weakest: samples.map(\.rssi).min(), lastBSSID: samples.last?.bssid,
+                switches: events.compactMap { event in
+                    guard case .roam(let roam) = event.kind, roam.betweenAccessPoints, (start...last).contains(event.end) else { return nil }
+                    return .init(after: event.end.timeIntervalSince(start), roam: roam)
+                },
+                scan: recording.scans?.last { $0.roomID == room && (start...end).contains($0.date) })
+        }
+    }
+
     public static func events(in recording: Recording, directory: APDirectory = APDirectory()) -> [RecordingEvent] {
         // Split where readings stopped, such as during sleep, so that a gap isn't
         // mistaken for an outage or a roam.

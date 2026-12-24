@@ -118,6 +118,18 @@ final class DiagnosisTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(RoomSummary.score(rssi: -45, ping: ping(lost: 5), down: 400, bestDown: 400), 55)
     }
+
+    func testRoomRoaming() {
+        func roaming(_ heard: [HeardNetwork]) -> RoomRoaming? { RoomRoaming(room: summary(rssi: -74, heard: heard), directory: APDirectory(learned: [office: "Office"])) }
+        func ap(_ bssid: String?, _ rssi: Int, ssid: String? = "Home", band: Band = .ghz5) -> HeardNetwork {
+            HeardNetwork(ssid: ssid, bssid: bssid, rssi: rssi, channel: 157, band: band)
+        }
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50)]), .stronger(name: "Office", difference: 24))
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -68)]), .fine)
+        XCTAssertEqual(roaming([ap(hall, -74), ap(office, -50, band: .ghz2)]), .fine)
+        XCTAssertEqual(roaming([]), nil)
+        XCTAssertEqual(roaming([ap(nil, -50, ssid: nil)]), nil)
+    }
 }
 
 final class RecordingTests: XCTestCase {
@@ -180,5 +192,66 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.loadRecordings(), [])
         try Data("{".utf8).write(to: folder.appendingPathComponent("data.json"))
         XCTAssertThrowsError(try store.load())
+    }
+
+    func testWalkIsSplitByRoom() throws {
+        let kitchen = UUID(), bedroom = UUID(), start = Date(timeIntervalSince1970: 0)
+        func at(_ second: Double) -> Date { start.addingTimeInterval(second) }
+        func link(_ rssi: Int, _ bssid: String, _ second: Double) -> WifiSample {
+            WifiSample(date: at(second), ssid: "Home", bssid: bssid, rssi: rssi, channel: 44, band: .ghz5)
+        }
+        let steps: [(room: UUID?, rssi: Int?, bssid: String)] = [
+            (nil, -40, hall), (kitchen, -50, hall), (kitchen, -60, hall), (bedroom, -70, hall), (bedroom, -72, hall), (bedroom, -52, office),
+            (nil, -45, office), (kitchen, -55, hall), (kitchen, nil, hall),
+        ]
+        var walk = Recording(kind: .walk, intervalSeconds: 1, points: steps.enumerated().map { i, step in
+            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { link($0, step.bssid, Double(i)) }, roomID: step.room)
+        })
+        walk.scans = [RoomScan(date: at(4), roomID: bedroom, link: link(-72, hall, 4), heard: [])]
+        let visits = RecordingAnalysis.visits(in: walk, events: RecordingAnalysis.events(in: walk))
+        XCTAssertEqual(visits.map(\.roomID), [kitchen, bedroom, kitchen])
+        XCTAssertEqual(visits.map(\.start), [at(1), at(3), at(7)])
+        XCTAssertEqual(visits.map(\.end), [at(3), at(6), at(8)])
+        XCTAssertEqual(visits.map(\.typical), [-55, -70, -55])
+        XCTAssertEqual(visits.map(\.weakest), [-60, -72, -55])
+        XCTAssertEqual(visits.map(\.lastBSSID), [hall, office, hall])
+        XCTAssertEqual(visits.map { $0.switches.map(\.after) }, [[], [2], [0]])
+        XCTAssertEqual(visits.map { $0.scan != nil }, [false, true, false])
+
+        // Recordings from before scans existed must still open.
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(walk)) as! [String: Any]
+        let old = try JSONSerialization.data(withJSONObject: encoded.filter { $0.key != "scans" })
+        XCTAssertEqual(try JSONDecoder().decode(Recording.self, from: old).scans, nil)
+    }
+
+    func testScanListsOwnAccessPointsOnly() {
+        let snapshot = UniFiSnapshot(date: Date(), siteName: "Home", accessPoints: [
+            AccessPoint(id: "h", name: "Hall", model: nil, mac: "02:00:00:00:10:00", radios: [], bssids: [hall], wirelessUplink: false),
+            AccessPoint(id: "o", name: "Office", model: nil, mac: "02:00:00:00:20:00", radios: [], bssids: [office], wirelessUplink: false),
+            AccessPoint(id: "g", name: "Garage", model: nil, mac: "02:00:00:00:30:00", radios: [], bssids: [], wirelessUplink: false),
+        ], thisMacAccessPointID: nil, thisMacSignalAtAP: nil, hasExtendedStats: false)
+        let link = WifiSample(date: Date(), ssid: "Home", bssid: hall, rssi: -70, channel: 44, band: .ghz5)
+        var scan = AccessPointScan(date: Date(), heard: [
+            HeardNetwork(ssid: "Home", bssid: office, rssi: -52, channel: 157, band: .ghz5),
+            HeardNetwork(ssid: "Guest", bssid: "06:00:00:00:20:03", rssi: -50, channel: 157, band: .ghz5),
+            HeardNetwork(ssid: "Next door", bssid: "0a:11:22:33:44:55", rssi: -40, channel: 44, band: .ghz5),
+            HeardNetwork(ssid: nil, bssid: nil, rssi: -30, channel: 44, band: .ghz5),
+        ], link: link)
+        let directory = APDirectory(snapshot: snapshot)
+        let radios = scan.radios(directory: directory)
+        XCTAssertEqual(radios.map(\.name), ["Office", "Hall"]) // The scan missed Hall, which is in use.
+        XCTAssertEqual(radios.map(\.rssi), [-50, -70])
+        XCTAssertEqual(radios.map(\.isInUse), [false, true])
+        XCTAssertEqual(scan.notHeard(snapshot: snapshot, directory: directory).map(\.name), ["Garage"])
+
+        // An access point that can't be named could be the garage.
+        scan.heard.append(HeardNetwork(ssid: "Home", bssid: "02:aa:bb:cc:dd:01", rssi: -80, channel: 36, band: .ghz5))
+        XCTAssertEqual(scan.notHeard(snapshot: snapshot, directory: directory).map(\.name), [])
+
+        // Without Location permission every name is hidden, which must not look like a match.
+        scan.link.ssid = nil
+        scan.link.bssid = nil
+        scan.heard = [HeardNetwork(ssid: nil, bssid: nil, rssi: -50, channel: 44, band: .ghz5)]
+        XCTAssertEqual(scan.radios(directory: directory).count, 0)
     }
 }

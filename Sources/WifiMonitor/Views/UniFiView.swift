@@ -89,19 +89,20 @@ struct UniFiView: View {
                         Spacer()
                         if ap.id == snapshot.thisMacAccessPointID {
                             Label("This Mac" + (snapshot.thisMacSignalAtAP.map { ", heard at \($0) dBm" } ?? ""), systemImage: "laptopcomputer")
+                            if snapshot.thisMacSignalAtAP != nil { InfoButton(help: MeasureHelp.heardAtAccessPoint) }
                         }
                         if ap.wirelessUplink == true { Label("Mesh", systemImage: "point.3.connected.trianglepath.dotted") }
                         if !ap.online { Label("Offline", systemImage: "xmark.octagon.fill").foregroundStyle(Color.statusCritical) }
                     }
                     ForEach(ap.radios, id: \.band) { radio in
                         HStack {
-                            Stat(title: "Band", value: radio.band.rawValue)
-                            Stat(title: "Channel", value: radio.channel.map(String.init) ?? "–")
-                            Stat(title: "Width", value: radio.widthMHz.map { "\($0) MHz" } ?? "–")
-                            Stat(title: "Airtime used", value: format(radio.utilizationPercent, "%"))
-                            Stat(title: "Retries", value: format(radio.retriesPercent, "%"))
-                            Stat(title: "Power", value: radio.txPowerDBm.map { "\($0) dBm" } ?? "–")
-                            Stat(title: "Devices", value: radio.clientCount.map(String.init) ?? "–")
+                            Stat(title: "Band", value: radio.band.rawValue, help: MeasureHelp.band)
+                            Stat(title: "Channel", value: radio.channel.map(String.init) ?? "–", help: MeasureHelp.radioChannel)
+                            Stat(title: "Width", value: radio.widthMHz.map { "\($0) MHz" } ?? "–", help: MeasureHelp.width)
+                            Stat(title: "Airtime", value: format(radio.utilizationPercent, "%"), help: MeasureHelp.airtime)
+                            Stat(title: "Retries", value: format(radio.retriesPercent, "%"), help: MeasureHelp.retries)
+                            Stat(title: "Power", value: radio.txPowerDBm.map { "\($0) dBm" } ?? "–", help: MeasureHelp.power)
+                            Stat(title: "Devices", value: radio.clientCount.map(String.init) ?? "–", help: MeasureHelp.devices)
                         }
                     }
                 }

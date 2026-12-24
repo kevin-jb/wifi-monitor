@@ -41,16 +41,20 @@ public struct Diagnosis {
 
     /// A clearly stronger access point of the same network that the Mac could have used.
     /// Lower bands are ignored: 2.4 GHz almost always looks stronger but is slower.
-    func betterAccessPoint(for room: RoomSummary) -> HeardNetwork? {
-        guard let ssid = room.link.ssid, let current = room.link.bssid, let band = room.link.band else { return nil }
+    static func betterAccessPoint(than link: WifiSample, heard: [HeardNetwork], directory: APDirectory) -> HeardNetwork? {
+        guard let ssid = link.ssid, let current = link.bssid, let band = link.band else { return nil }
         let rank: [Band: Int] = [.ghz2: 0, .ghz5: 1, .ghz6: 2]
-        return room.measurement.heard
+        return heard
             .filter { heard in
                 guard heard.ssid == ssid, let bssid = heard.bssid else { return false }
                 return directory.identity(bssid) != directory.identity(current)
-                    && rank[heard.band]! >= rank[band]! && heard.rssi - room.rssi >= 10
+                    && rank[heard.band]! >= rank[band]! && heard.rssi - link.rssi >= 10
             }
             .max { $0.rssi < $1.rssi }
+    }
+
+    func betterAccessPoint(for room: RoomSummary) -> HeardNetwork? {
+        Self.betterAccessPoint(than: room.typicalLink, heard: room.measurement.heard, directory: directory)
     }
 
     private func signal() -> [Finding] {

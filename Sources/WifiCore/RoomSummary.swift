@@ -5,7 +5,10 @@ public enum Grade: String, Codable, Sendable {
 
     public init(score: Int) { self = score >= 80 ? .good : score >= 60 ? .fair : .poor }
 
-    public static func signal(_ rssi: Int) -> Grade { rssi >= -65 ? .good : rssi >= -72 ? .fair : .poor }
+    /// The weakest signal, in dBm, that still counts as good or fair.
+    public static let goodSignal = -65, fairSignal = -72
+
+    public static func signal(_ rssi: Int) -> Grade { rssi >= goodSignal ? .good : rssi >= fairSignal ? .fair : .poor }
 }
 
 /// One room's measurement reduced to the numbers people compare.
@@ -21,6 +24,13 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
     public var id: UUID { room.id }
     public var grade: Grade { Grade(score: score) }
     public var snr: Int? { noise.map { rssi - $0 } }
+
+    /// The link with the room's typical signal in place of a single reading.
+    var typicalLink: WifiSample {
+        var link = link
+        link.rssi = rssi
+        return link
+    }
 
     /// Nil if the measurement has no Wi-Fi readings.
     public init?(room: Room, measurement: RoomMeasurement, bestDownMbps: Double?) {

@@ -7,7 +7,7 @@ import WifiCore
 typealias ViewState = SwiftUI.State
 
 extension Color {
-    private init(light: UInt32, dark: UInt32) {
+    fileprivate init(light: UInt32, dark: UInt32) {
         self.init(nsColor: NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
@@ -27,6 +27,14 @@ extension Color {
 extension Grade {
     var color: Color {
         switch self { case .good: .statusGood; case .fair: .statusWarning; case .poor: .statusCritical }
+    }
+    /// Dark enough on light backgrounds, and light enough on dark ones, to read as text.
+    var textColor: Color {
+        switch self {
+        case .good: Color(light: 0x0A7D1C, dark: 0x3CCB53)
+        case .fair: Color(light: 0x8F6000, dark: 0xFBB315)
+        case .poor: Color(light: 0xC42B2C, dark: 0xFF6B6B)
+        }
     }
     var symbol: String {
         switch self { case .good: "checkmark.circle.fill"; case .fair: "exclamationmark.circle.fill"; case .poor: "xmark.octagon.fill" }
@@ -54,16 +62,54 @@ func format(_ value: Double?, _ unit: String) -> String {
 struct Stat: View {
     var title: String
     var value: String
-    var help = ""
+    var help: String
+    /// Colours the value.
+    var grade: Grade?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            InfoTitle(title, help: help).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title3.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(grade?.textColor ?? .primary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(help)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A title with a button that explains it.
+struct InfoTitle: View {
+    var title: String
+    var help: String
+
+    init(_ title: String, help: String) { self.title = title; self.help = help }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.7)
+            InfoButton(help: help)
+        }
+    }
+}
+
+/// Opens an explanation on click, because tooltips are slow to appear.
+struct InfoButton: View {
+    var help: String
+    @ViewState private var isOpen = false
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            // A fixed size, so that it's as easy to hit next to a caption as next to a headline.
+            Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(.secondary)
+                .padding(5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(-5) // The larger click area shouldn't push the layout apart.
+        .accessibilityLabel("Explain")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            Text(help).font(.body).foregroundStyle(.primary)
+                .frame(width: 280, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(14)
+        }
     }
 }
 
