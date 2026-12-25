@@ -68,6 +68,14 @@ public struct UniFiSnapshot: Codable, Equatable, Sendable {
         self.thisMacSignalAtAP = thisMacSignalAtAP
         self.hasExtendedStats = hasExtendedStats
     }
+
+    /// The cloud answers from any network, and away from home another device can have this
+    /// Mac's IP address. So drop the match unless the Mac uses one of these access points.
+    public mutating func forgetThisMac(unlessOn bssid: String?) {
+        guard APDirectory(snapshot: self).name(bssid.flatMap(MACAddress.normalize)) == nil else { return }
+        thisMacAccessPointID = nil
+        thisMacSignalAtAP = nil
+    }
 }
 
 /// The only way the app talks to UniFi. It can GET and nothing else, so no code
@@ -78,6 +86,7 @@ public protocol ReadOnlyTransport: Sendable {
 
 public enum UniFiError: LocalizedError, Equatable {
     case badAddress, unauthorized, notFound, http(Int), unexpectedResponse, noSites
+    case cloudUnauthorized, cloudForbidden, cloudBusy, cloudCannotReachConsole, noConsoles
 
     public var errorDescription: String? {
         switch self {
@@ -87,12 +96,30 @@ public enum UniFiError: LocalizedError, Equatable {
         case .http(let code): return "The console answered with error \(code)."
         case .unexpectedResponse: return "The console's answer wasn't in the expected format. Check that this address is your UniFi console."
         case .noSites: return "The API key can't see any UniFi sites."
+        case .cloudUnauthorized: return "UniFi rejected the API key. The cloud needs one made at unifi.ui.com, not one made on the console."
+        case .cloudForbidden: return "This API key can't reach the Network app on your console. Make one at unifi.ui.com that includes your console and Network, with the account that owns the console."
+        case .cloudBusy: return "UniFi's cloud is limiting requests. Wait a minute, then try again."
+        case .cloudCannotReachConsole: return "UniFi's cloud couldn't reach your console. Check that it's online and that remote access is turned on."
+        case .noConsoles: return "The API key can't see any UniFi consoles. Make it with the account that owns the console."
         }
     }
 }
 
+/// A console that a key from unifi.ui.com can see.
+public struct CloudConsole: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+}
+
+/// The same Network API is offered by the console itself and, through Ubiquiti's
+/// connector, by api.ui.com. Only the start of the address and the key differ.
 public struct UniFiClient: Sendable {
+    public static let cloud = URL(string: "https://api.ui.com")!
+
     let base: URL
+    /// Comes before every path. Set for the connector only.
+    var prefix = ""
+    var isCloud = false
     let apiKey: String
     let transport: any ReadOnlyTransport
 
@@ -100,6 +127,44 @@ public struct UniFiClient: Sendable {
         self.base = try Self.baseURL(from: address)
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.transport = transport
+    }
+
+    private init(cloudKey: String, transport: any ReadOnlyTransport) {
+        base = Self.cloud
+        isCloud = true
+        apiKey = cloudKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.transport = transport
+    }
+
+    public init(cloudConsole id: String, apiKey: String, transport: any ReadOnlyTransport) {
+        self.init(cloudKey: apiKey, transport: transport)
+        prefix = "v1/connector/consoles/\(id)/"
+    }
+
+    public static func cloudConsoles(apiKey: String, transport: any ReadOnlyTransport) async throws -> [CloudConsole] {
+        let client = UniFiClient(cloudKey: apiKey, transport: transport)
+        var consoles: [CloudConsole] = []
+        var next: String?
+        repeat {
+            let page = try await client.request("v1/hosts", query: next.map { "nextToken=\($0)" })
+            guard case .array(let hosts) = page["data"] else { throw UniFiError.unexpectedResponse }
+            for host in hosts where host["isBlocked"].bool != true {
+                guard let id = host["id"].string else { continue }
+                let state = host["reportedState"]
+                consoles.append(CloudConsole(id: id, name: state["name"].string ?? state["hostname"].string ?? "Console \(id.prefix(12))"))
+            }
+            // A page without hosts ends it, so that a repeated token can't loop forever.
+            next = hosts.isEmpty ? nil : page["nextToken"].string
+        } while next != nil && consoles.count < 1000
+        if consoles.isEmpty { throw UniFiError.noConsoles }
+        return consoles
+    }
+
+    /// Whether the key could change settings on a console. "Read Only" at unifi.ui.com covers
+    /// Site Manager, not the connector, so ask. Nil if UniFi doesn't say.
+    public static func cloudKeyCanWrite(apiKey: String, transport: any ReadOnlyTransport) async -> Bool? {
+        let answer = try? await UniFiClient(cloudKey: apiKey, transport: transport).request("v1/whoami")
+        return answer?["data"]["reach"].array.first { $0["surface"].string == "connector" }?["writes"].bool
     }
 
     /// Accepts "192.168.1.1", "unifi.local:8443" or an https URL. Plain http is
@@ -258,12 +323,16 @@ public struct UniFiClient: Sendable {
 
     private func request(_ path: String, query: String? = nil) async throws -> JSONValue {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        parts.path = "/" + path
+        parts.path = "/" + prefix + path
         parts.query = query
         guard let url = parts.url else { throw UniFiError.badAddress }
         let (status, body) = try await transport.get(url, headers: ["X-API-KEY": apiKey, "Accept": "application/json"])
         switch status {
         case 200..<300: break
+        case 401 where isCloud: throw UniFiError.cloudUnauthorized
+        case 403 where isCloud: throw UniFiError.cloudForbidden
+        case 429 where isCloud: throw UniFiError.cloudBusy
+        case 408 where isCloud, 502 where isCloud: throw UniFiError.cloudCannotReachConsole
         case 401, 403: throw UniFiError.unauthorized
         case 404: throw UniFiError.notFound
         default: throw UniFiError.http(status)

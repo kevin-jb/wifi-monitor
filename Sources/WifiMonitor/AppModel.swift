@@ -2,6 +2,9 @@ import AppKit
 import Observation
 import WifiCore
 
+/// How the app reaches the UniFi console.
+enum ConsoleRoute: String { case cloud, local }
+
 @MainActor @Observable
 final class AppModel {
     enum Stage: String {
@@ -12,6 +15,8 @@ final class AppModel {
     enum Console: Equatable {
         case off, connecting, connected
         case needsTrust(UntrustedCertificate)
+        /// The cloud key can see more than one.
+        case needsChoice([CloudConsole])
         case failed(String)
     }
 
@@ -49,6 +54,8 @@ final class AppModel {
 
     private(set) var console: Console = .off
     private(set) var snapshot: UniFiSnapshot?
+    /// Nil until UniFi says, and always for a local key.
+    private(set) var keyCanWrite: Bool?
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var canSave = true
@@ -61,6 +68,10 @@ final class AppModel {
     @ObservationIgnored private var recordTask: Task<Void, Never>?
 
     var consoleAddress: String { UserDefaults.standard.string(forKey: "consoleAddress") ?? "" }
+    /// An address without a route was saved before the cloud was an option.
+    var consoleRoute: ConsoleRoute {
+        UserDefaults.standard.string(forKey: "consoleRoute").flatMap(ConsoleRoute.init) ?? (consoleAddress.isEmpty ? .cloud : .local)
+    }
 
     init(demo: Bool) {
         isDemo = demo
@@ -117,8 +128,9 @@ final class AppModel {
         guard !isDemo, !started else { return }
         started = true
         if location.status == .notDetermined { location.request() }
-        if !consoleAddress.isEmpty, let key = Keychain.read() {
-            Task { await connect(address: consoleAddress, key: key) }
+        let route = consoleRoute
+        if route == .cloud || !consoleAddress.isEmpty, let key = Keychain.read(route) {
+            Task { await connect(route, address: consoleAddress, key: key) }
         } else {
             canRecordIssues = true
             refresh()
@@ -457,16 +469,33 @@ final class AppModel {
 
     // MARK: UniFi
 
-    func connect(address: String, key: String, trusting fingerprint: String? = nil) async {
+    func connect(_ route: ConsoleRoute, address: String = "", key: String, trusting fingerprint: String? = nil) async {
         guard !isDemo else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(route.rawValue, forKey: "consoleRoute")
+        keyCanWrite = nil
+        if Keychain.read(route) != key {
+            Keychain.save(key, for: route)
+            // Another key may see other consoles.
+            if route == .cloud { defaults.removeObject(forKey: "cloudConsoleID") }
+        }
+        if route == .local { saveAddress(address, trusting: fingerprint) }
+        console = .connecting
+        await refreshConsole()
+    }
+
+    func chooseConsole(_ id: String) async {
+        UserDefaults.standard.set(id, forKey: "cloudConsoleID")
+        console = .connecting
+        await refreshConsole()
+    }
+
+    private func saveAddress(_ address: String, trusting fingerprint: String?) {
         let defaults = UserDefaults.standard
         if let fingerprint { defaults.set(fingerprint, forKey: "consoleFingerprint") }
         // A certificate approved for one console says nothing about another.
         else if address != consoleAddress { defaults.removeObject(forKey: "consoleFingerprint") }
         defaults.set(address, forKey: "consoleAddress")
-        if Keychain.read() != key { Keychain.save(key) }
-        console = .connecting
-        await refreshConsole()
     }
 
     private struct KeyUnreadable: LocalizedError {
@@ -475,12 +504,33 @@ final class AppModel {
 
     func refreshConsole() async {
         guard !isDemo, console != .off else { return }
-        let transport = ConsoleTransport(trustedFingerprint: UserDefaults.standard.string(forKey: "consoleFingerprint"))
+        let defaults = UserDefaults.standard
+        let route = consoleRoute
+        let transport = route == .cloud ? .cloud() : ConsoleTransport(trustedFingerprint: defaults.string(forKey: "consoleFingerprint"))
         defer { transport.close() }
         do {
-            guard let key = Keychain.read() else { throw KeyUnreadable() }
+            guard let key = Keychain.read(route) else { throw KeyUnreadable() }
             let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
-            let new = try await UniFiClient(address: consoleAddress, apiKey: key, transport: transport).snapshot(localIP: localIP)
+            let client: UniFiClient
+            switch route {
+            case .local: client = try UniFiClient(address: consoleAddress, apiKey: key, transport: transport)
+            case .cloud:
+                if defaults.string(forKey: "cloudConsoleID") == nil {
+                    let consoles = try await UniFiClient.cloudConsoles(apiKey: key, transport: transport)
+                    guard console != .off, !Task.isCancelled else { return }
+                    guard consoles.count == 1 else {
+                        console = .needsChoice(consoles)
+                        canRecordIssues = true
+                        refresh()
+                        return
+                    }
+                    defaults.set(consoles[0].id, forKey: "cloudConsoleID")
+                }
+                client = UniFiClient(cloudConsole: defaults.string(forKey: "cloudConsoleID") ?? "", apiKey: key, transport: transport)
+                if keyCanWrite == nil { keyCanWrite = await UniFiClient.cloudKeyCanWrite(apiKey: key, transport: transport) }
+            }
+            var new = try await client.snapshot(localIP: localIP)
+            if route == .cloud { new.forgetThisMac(unlessOn: await WifiReader.sample()?.bssid) }
             // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
             guard console != .off, !Task.isCancelled else { return }
             snapshot = new
@@ -508,9 +558,10 @@ final class AppModel {
 
     func disconnectConsole() {
         guard !isDemo else { return }
-        Keychain.delete()
-        UserDefaults.standard.removeObject(forKey: "consoleAddress")
-        UserDefaults.standard.removeObject(forKey: "consoleFingerprint")
+        Keychain.delete(.cloud)
+        Keychain.delete(.local)
+        for key in ["consoleRoute", "consoleAddress", "consoleFingerprint", "cloudConsoleID"] { UserDefaults.standard.removeObject(forKey: key) }
+        keyCanWrite = nil
         console = .off
         canRecordIssues = true
         snapshot = nil

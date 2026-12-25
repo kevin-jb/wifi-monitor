@@ -35,7 +35,7 @@ macOS asks for up to two permissions:
 | Permission | Why |
 |---|---|
 | Location | macOS hides network and access point names from apps without it. The app never reads your location. |
-| Local Network | Measuring delay to your router, and reading from your UniFi console. |
+| Local Network | Measuring delay to your router, and reading directly from your UniFi console. |
 
 macOS may ask again after you rebuild, because the app is signed for your Mac only. If you have an Apple Development certificate, set `SIGN_IDENTITY` to its name when you build.
 
@@ -67,11 +67,15 @@ Turning Wi-Fi off and on makes your Mac pick an access point afresh, which can h
 
 ## Connect UniFi
 
-Create an API key on your console under **Settings > Control Plane > Integrations** (menu names vary by version). Enter it with the console's local address on the UniFi page.
+There are two ways, on the UniFi page:
 
-- **Read-only:** the app's connection to UniFi can only send `GET` requests, so it can't change anything. The key itself has the rights of the admin who created it. If your console lets a view-only admin create keys, use one.
-- **Where the key goes:** your Mac's keychain, and only to your console over HTTPS.
-- **Certificate:** consoles make their own, so the app shows its fingerprint and asks you once. After that it accepts only that certificate.
+- **Through UniFi's cloud:** create an API key at [unifi.ui.com](https://unifi.ui.com/settings/api-keys) under **Settings > API Keys** and paste it. The app finds your console. It needs internet and console firmware 5.0.3 or later, and your network's details pass through Ubiquiti's servers.
+- **Directly, on this network:** create an API key on your console under **Settings > Control Plane > Integrations** (menu names vary by version). Enter it with the console's local address. This works without internet. Consoles make their own certificate, so the app shows its fingerprint and asks you once. After that it accepts only that certificate.
+
+Each needs its own kind of key. To switch, disconnect first.
+
+- **Read-only:** the app's connection to UniFi can only send `GET` requests, so it can't change anything. The key may be able to. A local key has the rights of the admin who created it. **Read Only** on a cloud key covers Ubiquiti's Site Manager, but Ubiquiti says the connector to your console [has no read-only mode](https://developer.ui.com/site-manager/v1.0.0/openapi.json). The app asks UniFi and warns you if the key can make changes.
+- **Where the key goes:** your Mac's keychain, and over HTTPS only to `api.ui.com` or to your console, depending on which you chose.
 - **What you get:** access point names, channels, retry rates and which access point your Mac is on come from Ubiquiti's official API. Airtime use, transmit power and mesh status come from older endpoints that Ubiquiti doesn't document for API keys. If your console refuses them, the app says so and carries on without them.
 
 ## How results are judged

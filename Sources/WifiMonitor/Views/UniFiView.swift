@@ -3,6 +3,7 @@ import WifiCore
 
 struct UniFiView: View {
     @Environment(AppModel.self) private var model
+    @ViewState private var route = ConsoleRoute.cloud
     @ViewState private var address = ""
     @ViewState private var key = ""
 
@@ -12,33 +13,50 @@ struct UniFiView: View {
             case .connected: connected
             case .connecting: ProgressView("Connecting…").frame(maxWidth: .infinity, minHeight: 200)
             case .needsTrust(let certificate): trust(certificate)
+            case .needsChoice(let consoles): choice(consoles)
             case .off: form(error: nil)
             case .failed(let message): form(error: message)
             }
         }
-        .onAppear { address = model.consoleAddress }
+        .onAppear {
+            route = model.consoleRoute
+            address = model.consoleAddress
+        }
     }
 
     private func form(error: String?) -> some View {
         Panel {
             PanelHeader(title: "Connect your UniFi console")
+            PanelRow {
+                HStack(spacing: 8) {
+                    routeButton("Through UniFi's cloud", .cloud)
+                    routeButton("Directly, on this network", .local)
+                }
+            }
+            Rule()
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("This adds access point names, channels, retries and, on most setups, airtime use to your results.").padding(.bottom, 4)
                     Group {
-                        Text("1. Open your console in a browser and sign in.")
-                        Text("2. Go to Settings > Control Plane > Integrations. On some versions, Integrations is in the sidebar.")
-                        Text("3. Create an API key and paste it here.")
+                        if route == .cloud {
+                            Text("1. Sign in at [unifi.ui.com](https://unifi.ui.com/settings/api-keys) with the account that owns the console.")
+                            Text("2. Go to Settings > API Keys and create a key. If you can choose, limit it to this console and the Network app.")
+                            Text("3. Paste it here. The app finds the console itself.")
+                        } else {
+                            Text("1. Open your console in a browser and sign in.")
+                            Text("2. Go to Settings > Control Plane > Integrations. On some versions, Integrations is in the sidebar.")
+                            Text("3. Create an API key and paste it here.")
+                        }
                     }
                     .foregroundStyle(.ink2)
                 }
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 14) {
-                    field("Console address") { TextField("Console address", text: $address, prompt: Text("192.168.1.1").foregroundStyle(.muted)) }
+                    if route == .local { field("Console address") { TextField("Console address", text: $address, prompt: Text("192.168.1.1").foregroundStyle(.muted)) } }
                     field("API key") { SecureField("API key", text: $key, prompt: Text("")) }
                     if let error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .bad) }
                     HStack(spacing: 8) {
-                        Button("Connect") { connect() }.buttonStyle(.consolePrimary).disabled(address.isEmpty || (key.isEmpty && Keychain.read() == nil))
+                        Button("Connect") { connect() }.buttonStyle(.consolePrimary).disabled((route == .local && address.isEmpty) || (key.isEmpty && Keychain.read(route) == nil))
                         if error != nil { Button("Forget Console") { model.disconnectConsole(); key = "" } }
                     }
                 }
@@ -47,7 +65,31 @@ struct UniFiView: View {
             .padding(16)
             Rule()
             PanelRow {
-                Notice(text: "The app can only read: it has no code that sends changes. The key itself carries the rights of the admin who made it, so treat it like a password. It's kept in your Mac's keychain.", symbol: "lock")
+                Notice(text: "The app can only read: it has no code that sends changes. " + (route == .cloud
+                    ? "The key itself may be able to change your console's settings, even if it says Read Only, so treat it like a password. It's kept in your Mac's keychain and sent only to api.ui.com."
+                    : "The key itself carries the rights of the admin who made it, so treat it like a password. It's kept in your Mac's keychain."), symbol: "lock")
+            }
+        }
+    }
+
+    private func routeButton(_ title: String, _ value: ConsoleRoute) -> some View {
+        Button(title) {
+            // A key typed for one must not be sent to the other.
+            if route != value { key = "" }
+            route = value
+        }
+        .buttonStyle(ConsoleButtonStyle(isCurrent: route == value))
+        .accessibilityAddTraits(route == value ? .isSelected : [])
+    }
+
+    private func choice(_ consoles: [CloudConsole]) -> some View {
+        Panel {
+            PanelHeader(title: "Which console runs this Wi-Fi?")
+            PanelRow {
+                ForEach(consoles) { console in
+                    Button(console.name) { Task { await model.chooseConsole(console.id) } }.buttonStyle(.console)
+                }
+                Button("Forget Key") { model.disconnectConsole() }.buttonStyle(.consoleLink)
             }
         }
     }
@@ -60,9 +102,9 @@ struct UniFiView: View {
     }
 
     private func connect(trusting fingerprint: String? = nil) {
-        guard let key = key.isEmpty ? Keychain.read() : key else { return }
+        guard let key = key.isEmpty ? Keychain.read(route) : key else { return }
         Task {
-            await model.connect(address: address, key: key, trusting: fingerprint)
+            await model.connect(route, address: address, key: key, trusting: fingerprint)
             if model.console == .connected { self.key = "" }
         }
     }
@@ -86,12 +128,15 @@ struct UniFiView: View {
 
     @ViewBuilder private var connected: some View {
         HStack(spacing: 8) {
-            Label { Text("Connected to \(model.snapshot?.siteName ?? "UniFi"), read-only") } icon: {
+            Label { Text("Connected to \(model.snapshot?.siteName ?? "UniFi")\(!model.isDemo && model.consoleRoute == .cloud ? " through UniFi's cloud" : ""), read-only") } icon: {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.good)
             }.font(.heading)
             Spacer()
             Button("Refresh") { Task { await model.refreshConsole() } }.disabled(model.isDemo)
             Button("Disconnect") { model.disconnectConsole() }.disabled(model.isDemo)
+        }
+        if model.keyCanWrite == true {
+            Notice(text: "UniFi says this key can also change settings on your console. This app never does, but anyone who gets the key could.", symbol: "exclamationmark.triangle", tint: .person)
         }
         if let snapshot = model.snapshot {
             if !snapshot.hasExtendedStats {
