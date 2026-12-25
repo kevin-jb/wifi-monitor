@@ -109,6 +109,22 @@ final class UniFiTests: XCTestCase {
         XCTAssertEqual(APDirectory(learned: learned).name("ae:bb:cc:dd:ee:01"), "Loft", "without UniFi it's the best there is")
     }
 
+    /// Without BSSIDs from UniFi, which is common through the cloud.
+    func testDirectoryKnowsHowUniFiDerivesBSSIDs() {
+        let directory = APDirectory(known: [
+            AccessPoint(id: "1", name: "Newer", mac: "68:bb:cc:6d:9d:82"), AccessPoint(id: "2", name: "Older", mac: "fc:bb:cc:e5:4c:3a"),
+        ])
+        for bssid in ["68:bb:cc:6d:9d:83", "6a:bb:cc:4d:9d:84", "6a:bb:cc:1d:9d:83"] { XCTAssertEqual(directory.name(bssid), "Newer", bssid) }
+        for bssid in ["fc:bb:cc:e6:4c:3a", "02:bb:cc:e7:4c:3a"] { XCTAssertEqual(directory.name(bssid), "Older", bssid) }
+        for neighbour in ["6a:bb:cc:4d:9e:84", "6a:bb:cc:4d:9d:c4", "6a:bb:cd:4d:9d:84"] { XCTAssertNil(directory.name(neighbour), neighbour) }
+
+        let batch = APDirectory(known: [
+            AccessPoint(id: "1", name: "One", mac: "68:bb:cc:6d:9d:82"), AccessPoint(id: "2", name: "Two", mac: "68:bb:cc:6e:9d:80"),
+        ])
+        XCTAssertNil(batch.name("6a:bb:cc:4d:9d:84"), "could be either")
+        XCTAssertEqual(batch.name("6a:bb:cc:6e:9d:81"), "Two", "the closer match wins")
+    }
+
     func testDirectoryDoesNotGuessBetweenLookalikes() {
         let twins = UniFiSnapshot(date: Date(), siteName: "s", accessPoints: [
             AccessPoint(id: "1", name: "One", mac: "aa:bb:cc:dd:ee:00"), AccessPoint(id: "2", name: "Two", mac: "aa:bb:cc:dd:ee:80"),

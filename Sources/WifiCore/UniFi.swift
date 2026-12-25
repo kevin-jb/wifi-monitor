@@ -344,20 +344,19 @@ public struct UniFiClient: Sendable {
 
 /// Turns BSSIDs into access point names.
 public struct APDirectory: Equatable, Sendable {
+    private struct Base: Equatable, Sendable {
+        var octets: [UInt8]
+        var name: String
+    }
+
     private var byBSSID: [String: String] = [:]
-    private var byHardware: [String: String] = [:]
+    private var bases: [Base] = []
 
     /// `learned` holds BSSIDs seen while UniFi reported which access point this Mac was on.
     /// `known` stands in for the snapshot while there is none.
     public init(snapshot: UniFiSnapshot? = nil, known: [AccessPoint] = [], learned: [String: String] = [:]) {
         let accessPoints = snapshot?.accessPoints ?? (known.isEmpty ? nil : known)
-        var ambiguous: Set<String> = []
-        for ap in accessPoints ?? [] {
-            if let key = ap.mac.flatMap(MACAddress.hardwareKey) {
-                if byHardware.updateValue(ap.name, forKey: key) != nil { ambiguous.insert(key) }
-            }
-        }
-        ambiguous.forEach { byHardware[$0] = nil }
+        bases = (accessPoints ?? []).compactMap { ap in ap.mac.flatMap(Self.octets).map { Base(octets: $0, name: ap.name) } }
         // A learned name that UniFi no longer lists is from before a rename.
         let current = accessPoints.map { Set($0.map(\.name)) }
         byBSSID = learned.filter { current?.contains($0.value) ?? true }
@@ -366,7 +365,24 @@ public struct APDirectory: Equatable, Sendable {
 
     public func name(_ bssid: String?) -> String? {
         guard let bssid else { return nil }
-        return byBSSID[bssid] ?? MACAddress.hardwareKey(bssid).flatMap { byHardware[$0] }
+        return byBSSID[bssid] ?? Self.octets(bssid).flatMap(nameByHardware)
+    }
+
+    private static func octets(_ mac: String) -> [UInt8]? {
+        MACAddress.normalize(mac)?.split(separator: ":").compactMap { UInt8($0, radix: 16) }
+    }
+
+    /// UniFi access points derive each BSSID from their own address. All change the first
+    /// octet or count up the last. Some change the fourth too, so that is the second choice.
+    /// Nil if two access points fit equally well.
+    private func nameByHardware(_ bssid: [UInt8]) -> String? {
+        var fits = bases.filter { $0.octets[1...4] == bssid[1...4] }
+        if fits.isEmpty {
+            fits = bases.filter { base in
+                [1, 2, 4].allSatisfy { base.octets[$0] == bssid[$0] } && bssid[5] &- base.octets[5] < 16
+            }
+        }
+        return fits.count == 1 ? fits[0].name : nil
     }
 
     /// Same value for every radio and network of one access point.
