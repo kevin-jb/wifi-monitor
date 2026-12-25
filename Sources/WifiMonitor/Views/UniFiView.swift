@@ -56,7 +56,7 @@ struct UniFiView: View {
                     field("API key") { SecureField("API key", text: $key, prompt: Text("")) }
                     if let error { Notice(text: error, symbol: "exclamationmark.triangle", tint: .bad) }
                     HStack(spacing: 8) {
-                        Button("Connect") { connect() }.buttonStyle(.consolePrimary).disabled((route == .local && address.isEmpty) || (key.isEmpty && Keychain.read(route) == nil))
+                        Button("Connect") { connect() }.buttonStyle(.consolePrimary).disabled((route == .local && address.isEmpty) || (key.isEmpty && !Keychain.hasKey(route)))
                         if error != nil { Button("Forget Console") { model.disconnectConsole(); key = "" } }
                     }
                 }

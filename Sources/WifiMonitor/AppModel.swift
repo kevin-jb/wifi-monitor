@@ -474,11 +474,8 @@ final class AppModel {
         let defaults = UserDefaults.standard
         defaults.set(route.rawValue, forKey: "consoleRoute")
         keyCanWrite = nil
-        if Keychain.read(route) != key {
-            Keychain.save(key, for: route)
-            // Another key may see other consoles.
-            if route == .cloud { defaults.removeObject(forKey: "cloudConsoleID") }
-        }
+        // Another key may see other consoles.
+        if Keychain.save(key, for: route), route == .cloud { defaults.removeObject(forKey: "cloudConsoleID") }
         if route == .local { saveAddress(address, trusting: fingerprint) }
         console = .connecting
         await refreshConsole()
