@@ -64,6 +64,39 @@ final class UniFiTests: XCTestCase {
         XCTAssertEqual(APDirectory(snapshot: snapshot).name("ae:bb:cc:dd:ee:01"), "Loft")
     }
 
+    func testRoamingSettingsWithoutThePassword() async throws {
+        let c = console()
+        c.answers["integration/v1/sites/S/wifi/broadcasts"] = page(#"{"id":"N","name":"Home"}"#)
+        c.answers["integration/v1/sites/S/wifi/broadcasts/N"] = (200, #"""
+        {"type":"STANDARD","name":"Home","enabled":true,"bssTransitionEnabled":false,"bandSteeringEnabled":true,
+         "handoffSuggestionsConfiguration":{"band5GHzRssiThreshold":-72},"basicDataRateKbpsByFrequencyGHz":{"2.4":1000,"5":"6000"},
+         "securityConfiguration":{"type":"WPA2_PERSONAL","fastRoamingEnabled":false,"passphrase":"top-secret"}}
+        """#)
+        let snapshot = try await UniFiClient(address: "h", apiKey: "k", transport: c).snapshot(localIP: nil)
+        XCTAssertEqual(snapshot.networks, [WifiNetwork(id: "N", name: "Home", fastRoaming: false, bssTransition: false, bandSteering: true, handoffThreshold5: -72, minimumRate2: 1)])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self).contains("top-secret"))
+    }
+
+    func testDevicesWithAndWithoutSignal() async throws {
+        let c = console()
+        c.answers["integration/v1/sites/S/clients"] = page(#"{"id":"1","type":"WIRELESS","name":"Phone","macAddress":"0A:00:00:00:00:01","uplinkDeviceId":"A"},{"id":"2","type":"WIRED","name":"NAS"}"#, total: 2)
+        let client = try UniFiClient(address: "h", apiKey: "k", transport: c)
+        let plain = try await client.devices()
+        XCTAssertEqual(plain, [WirelessDevice(id: "1", name: "Phone", mac: "0a:00:00:00:00:01", accessPointID: "A")])
+        c.answers["api/s/default/stat/sta"] = (200, #"{"data":[{"mac":"0a:00:00:00:00:01","signal":-71,"radio":"na"}]}"#)
+        let detailed = try await client.devices()
+        XCTAssertEqual(detailed.map(\.signal), [-71])
+        XCTAssertEqual(detailed.map(\.band), [.ghz5])
+    }
+
+    func testOfficialPowerMode() async throws {
+        let c = console()
+        c.answers["integration/v1/sites/S/devices/A"] = (200, #"{"interfaces":{"radios":[{"frequencyGHz":2.4,"channel":1,"channelWidthMHz":20,"txPowerMode":"HIGH"}]}}"#)
+        let snapshot = try await UniFiClient(address: "h", apiKey: "k", transport: c).snapshot(localIP: nil)
+        XCTAssertEqual(snapshot.accessPoints[0].radios[0].powerMode, "high")
+        XCTAssertTrue(Diagnosis(rooms: [], unifi: snapshot).findings().contains { $0.topic == .power })
+    }
+
     func testPaging() async throws {
         let c = console()
         c.answers["integration/v1/sites/S/clients?offset=0&limit=100"] = page(#"{"ipAddress":"192.168.1.9","uplinkDeviceId":"X"}"#, total: 2)

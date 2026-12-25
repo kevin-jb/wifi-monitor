@@ -32,6 +32,11 @@ enum MeasureHelp {
     static let slowestDelay = "The slowest 5% of replies from your router took longer than this. If it's far above the typical delay, the connection stalls now and then, which you notice in calls."
     static let signalChart = "Signal strength over time. Higher is stronger. The dashed lines part good, fair and poor, and poor is tinted red. Each kind of line is a different access point."
 
+    // Roaming
+    static let roamingRooms = "The newest measurement or walk of each room. A room is marked if another of your access points on the same or a faster band was at least 10 dB stronger than the one your Mac was using. Wrong in counts all your measurements of the room and your last walk, because a single one can look fine just after your Mac rejoined Wi-Fi."
+    static let roamingDevices = "Which access point each device is on. While the app is open it checks once a minute, so it only knows about switches since then. A device is marked as stuck after ten checks in a row at -70 dBm or weaker on the same access point. That can also mean that nothing better is in reach."
+    static let deviceSignal = "How strongly the access point hears the device. It's often weaker than what the device hears."
+
     // UniFi
     static let radioChannel = "The slice of the band this radio uses. Access points on overlapping channels have to take turns. On 2.4 GHz, use only 1, 6 or 11."
     static let width = "How much of the band this radio's channel takes up. Wider is faster but overlaps more neighbours. On 2.4 GHz, keep it at 20 MHz."

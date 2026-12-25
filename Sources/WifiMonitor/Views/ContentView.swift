@@ -2,7 +2,7 @@ import SwiftUI
 import WifiCore
 
 enum Page: String, CaseIterable, Identifiable {
-    case live = "Live", rooms = "Rooms", walk = "Walk Test", watch = "Drop Monitor", suggestions = "Suggestions", unifi = "UniFi"
+    case live = "Live", rooms = "Rooms", walk = "Walk Test", watch = "Drop Monitor", suggestions = "Suggestions", roaming = "Roaming", unifi = "UniFi"
 
     // The sidebar selects by id, so this must match the selection type.
     var id: Self { self }
@@ -13,6 +13,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .walk: "figure.walk"
         case .watch: "waveform.path.ecg"
         case .suggestions: "lightbulb"
+        case .roaming: "arrow.left.arrow.right"
         case .unifi: "wifi.router"
         }
     }
@@ -47,6 +48,7 @@ struct ContentView: View {
                 case .walk: RecordingPage(kind: .walk).id(Page.walk)
                 case .watch: RecordingPage(kind: .watch).id(Page.watch)
                 case .suggestions: SuggestionsView()
+                case .roaming: RoamingView()
                 case .unifi: UniFiView()
                 }
             }

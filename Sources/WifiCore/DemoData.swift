@@ -6,7 +6,32 @@ public enum DemoData {
     static let hallway5 = "02:00:00:00:10:02", hallway2 = "02:00:00:00:10:01"
     static let office5 = "02:00:00:00:20:02"
 
-    public static let snapshot = UniFiSnapshot(
+    public static let snapshot: UniFiSnapshot = {
+        var snapshot = consoleSnapshot
+        snapshot.networks = [
+            WifiNetwork(id: "net-home", name: ssid, fastRoaming: false, bssTransition: false, bandSteering: true, minimumRate2: 1),
+            WifiNetwork(id: "net-things", name: "Demo Things", isForSmartHome: true, minimumRate2: 1),
+        ]
+        snapshot.devices = [
+            WirelessDevice(id: "d1", name: "Phone", accessPointID: "ap-hall", signal: -77, band: .ghz5),
+            WirelessDevice(id: "d2", name: "Tablet", accessPointID: "ap-office", signal: -52, band: .ghz5),
+            WirelessDevice(id: "d3", name: "TV", accessPointID: "ap-hall", signal: -48, band: .ghz5),
+            WirelessDevice(id: "d4", name: "Thermostat", accessPointID: "ap-hall", signal: -66, band: .ghz2),
+        ]
+        return snapshot
+    }()
+
+    public static func deviceHistory(now: Date = Date()) -> DeviceHistory {
+        var history = DeviceHistory()
+        for minute in 0..<40 {
+            var devices = snapshot.devices
+            if minute < 25 { devices[1].accessPointID = "ap-hall" }
+            history.record(devices, at: now.addingTimeInterval(Double(minute - 40) * 60))
+        }
+        return history
+    }
+
+    private static let consoleSnapshot = UniFiSnapshot(
         date: Date(), siteName: "Demo house",
         accessPoints: [
             AccessPoint(id: "ap-hall", name: "Hallway", model: "U6 Pro", mac: "02:00:00:00:10:00", radios: [

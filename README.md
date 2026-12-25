@@ -46,6 +46,8 @@ macOS may ask again after you rebuild, because the app is signed for your Mac on
 3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and each slow or patchy stretch, and whether Wi-Fi or your internet service caused it.
 4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, press **I Fixed It** and note what you changed, then measure the same rooms again to compare before and after.
 
+5. **Roaming.** For devices that hold on to a distant access point. It combines the rooms where your Mac did that with your UniFi settings, and says what to change first and where to find it. It also shows which access point each device on your Wi-Fi is on. [Connect UniFi](#connect-unifi) to use all of it.
+
 The speed test is Apple's `networkQuality`. It can use several hundred megabytes per room on a fast connection.
 
 To compare your access points from one spot, press Scan on the **Live** page. It lists how strongly your Mac hears each one. Scanning can briefly interrupt calls, so the page only does it when you ask.
@@ -77,6 +79,7 @@ Each needs its own kind of key. To switch, disconnect first.
 - **Read-only:** the app's connection to UniFi can only send `GET` requests, so it can't change anything. The key may be able to. A local key has the rights of the admin who created it. **Read Only** on a cloud key covers Ubiquiti's Site Manager, but Ubiquiti says the connector to your console [has no read-only mode](https://developer.ui.com/site-manager/v1.0.0/openapi.json). The app asks UniFi and warns you if the key can make changes.
 - **Where the key goes:** your Mac's keychain, and over HTTPS only to `api.ui.com` or to your console, depending on which you chose.
 - **What you get:** access point names, channels, retry rates and which access point your Mac is on come from Ubiquiti's official API. Airtime use, transmit power and mesh status come from older endpoints that Ubiquiti doesn't document for API keys. If your console refuses them, the app says so and carries on without them.
+- **For the Roaming page:** the app also reads your Wi-Fi networks' settings and, once a minute while it's open, which access point each device is on. UniFi's answer about a network can include its password. The app drops that while reading, and never stores or shows it. Device names and their history are kept only until you quit. How strong each device's signal is comes from the older endpoints too.
 
 ## How results are judged
 

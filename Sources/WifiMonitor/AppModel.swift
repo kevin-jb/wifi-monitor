@@ -37,6 +37,8 @@ final class AppModel {
     /// Worst first. Every problem found so far, including fixed and dismissed ones.
     private(set) var issues: [IssueState] = []
     private(set) var directory = APDirectory()
+    private(set) var roaming = RoamingAnalysis(rooms: [], unifi: nil, directory: APDirectory())
+    private(set) var deviceHistory = DeviceHistory()
 
     /// The last few minutes of readings. A nil sample means not connected.
     private(set) var live: [RecordingPoint] = []
@@ -66,6 +68,7 @@ final class AppModel {
     @ObservationIgnored private var lastReconnect: Date?
     @ObservationIgnored private var measureTask: Task<Void, Never>?
     @ObservationIgnored private var recordTask: Task<Void, Never>?
+    @ObservationIgnored private var deviceTask: Task<Void, Never>?
 
     var consoleAddress: String { UserDefaults.standard.string(forKey: "consoleAddress") ?? "" }
     /// An address without a route was saved before the cloud was an option.
@@ -82,6 +85,7 @@ final class AppModel {
             canRecordIssues = true
             recordings = [DemoData.walk(rooms: saved.rooms)]
             snapshot = DemoData.snapshot
+            deviceHistory = DemoData.deviceHistory()
             console = .connected
             for (index, point) in recordings[0].points.enumerated() {
                 var point = point
@@ -162,6 +166,14 @@ final class AppModel {
             if saved.issues != before { write() }
         }
         issues = saved.issues.states(tests: saved.tests)
+        analyseRoaming()
+    }
+
+    private func analyseRoaming() {
+        let walk = recordings.first { $0.kind == .walk && !saved.tests.contains($0.id.uuidString) }
+        roaming = RoamingAnalysis(rooms: summaries, allRooms: saved.rooms, measurements: saved.measurements.filter { !saved.tests.contains($0.id.uuidString) },
+                                  recordings: walk.map { [$0] } ?? [], unifi: snapshot,
+                                  directory: directory, history: deviceHistory)
     }
 
     private func save() {
@@ -503,15 +515,12 @@ final class AppModel {
         guard !isDemo, console != .off else { return }
         let defaults = UserDefaults.standard
         let route = consoleRoute
-        let transport = route == .cloud ? .cloud() : ConsoleTransport(trustedFingerprint: defaults.string(forKey: "consoleFingerprint"))
+        let transport = consoleTransport()
         defer { transport.close() }
         do {
             guard let key = Keychain.read(route) else { throw KeyUnreadable() }
             let localIP = WifiReader.interfaceName.flatMap { Route.current(interface: $0).localIP }
-            let client: UniFiClient
-            switch route {
-            case .local: client = try UniFiClient(address: consoleAddress, apiKey: key, transport: transport)
-            case .cloud:
+            if route == .cloud {
                 if defaults.string(forKey: "cloudConsoleID") == nil {
                     let consoles = try await UniFiClient.cloudConsoles(apiKey: key, transport: transport)
                     guard console != .off, !Task.isCancelled else { return }
@@ -523,14 +532,14 @@ final class AppModel {
                     }
                     defaults.set(consoles[0].id, forKey: "cloudConsoleID")
                 }
-                client = UniFiClient(cloudConsole: defaults.string(forKey: "cloudConsoleID") ?? "", apiKey: key, transport: transport)
                 if keyCanWrite == nil { keyCanWrite = await UniFiClient.cloudKeyCanWrite(apiKey: key, transport: transport) }
             }
-            var new = try await client.snapshot(localIP: localIP)
+            var new = try await consoleClient(key: key, transport: transport).snapshot(localIP: localIP)
             if route == .cloud { new.forgetThisMac(unlessOn: await WifiReader.sample()?.bssid) }
             // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
             guard console != .off, !Task.isCancelled else { return }
             snapshot = new
+            watchDevices()
             let known = new.accessPoints.map { AccessPoint(id: $0.id, name: $0.name, mac: $0.mac, bssids: $0.bssids) }
             if known != saved.knownAccessPoints {
                 saved.knownAccessPoints = known
@@ -547,6 +556,43 @@ final class AppModel {
         refresh()
     }
 
+    /// Notes once a minute which access point each device is on, while the app is open.
+    private func watchDevices() {
+        guard deviceTask == nil else { return }
+        deviceHistory.record(snapshot?.devices ?? [], at: Date())
+        deviceTask = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, let self else { return }
+                await self.checkDevices()
+            }
+        }
+    }
+
+    /// Skipped quietly if UniFi doesn't answer: the next one is a minute away.
+    private func checkDevices() async {
+        // Not during a measurement, which the traffic could disturb.
+        guard console == .connected, measuring == nil, let key = Keychain.read(consoleRoute) else { return }
+        let transport = consoleTransport()
+        defer { transport.close() }
+        guard let devices = try? await consoleClient(key: key, transport: transport).devices(),
+              console == .connected, !Task.isCancelled else { return }
+        snapshot?.devices = devices
+        deviceHistory.record(devices, at: Date())
+        analyseRoaming()
+    }
+
+    private func consoleTransport() -> ConsoleTransport {
+        consoleRoute == .cloud ? .cloud() : ConsoleTransport(trustedFingerprint: UserDefaults.standard.string(forKey: "consoleFingerprint"))
+    }
+
+    private func consoleClient(key: String, transport: ConsoleTransport) throws -> UniFiClient {
+        switch consoleRoute {
+        case .cloud: UniFiClient(cloudConsole: UserDefaults.standard.string(forKey: "cloudConsoleID") ?? "", apiKey: key, transport: transport)
+        case .local: try UniFiClient(address: consoleAddress, apiKey: key, transport: transport)
+        }
+    }
+
     /// Keeps the address and key, because another network can have a different device at
     /// the same address. The key isn't sent until a certificate is accepted.
     func declineCertificate() {
@@ -559,6 +605,9 @@ final class AppModel {
         Keychain.delete(.local)
         for key in ["consoleRoute", "consoleAddress", "consoleFingerprint", "cloudConsoleID"] { UserDefaults.standard.removeObject(forKey: key) }
         keyCanWrite = nil
+        deviceTask?.cancel()
+        deviceTask = nil
+        deviceHistory = DeviceHistory()
         console = .off
         canRecordIssues = true
         snapshot = nil

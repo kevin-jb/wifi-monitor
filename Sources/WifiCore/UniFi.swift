@@ -49,6 +49,60 @@ public struct AccessPoint: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// The settings of one Wi-Fi network that affect roaming. Everything else UniFi says about
+/// it, which can include the password, is dropped while reading.
+public struct WifiNetwork: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var isEnabled: Bool
+    /// UniFi's simplified kind for smart home devices, without most of these settings.
+    public var isForSmartHome: Bool
+    // Nil means that UniFi doesn't say, not that it's off.
+    public var fastRoaming: Bool?
+    public var bssTransition: Bool?
+    public var bandSteering: Bool?
+    /// In dBm. Nil means off, where UniFi offers it.
+    public var handoffThreshold5: Int?
+    /// The slowest speed for basic traffic, in Mbps.
+    public var minimumRate2: Double?
+    /// True when only chosen access points carry this network.
+    public var isLimitedToSomeAccessPoints: Bool
+
+    public init(id: String, name: String, isEnabled: Bool = true, isForSmartHome: Bool = false, fastRoaming: Bool? = nil, bssTransition: Bool? = nil,
+                bandSteering: Bool? = nil, handoffThreshold5: Int? = nil, minimumRate2: Double? = nil, isLimitedToSomeAccessPoints: Bool = false) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.isForSmartHome = isForSmartHome
+        self.fastRoaming = fastRoaming
+        self.bssTransition = bssTransition
+        self.bandSteering = bandSteering
+        self.handoffThreshold5 = handoffThreshold5
+        self.minimumRate2 = minimumRate2
+        self.isLimitedToSomeAccessPoints = isLimitedToSomeAccessPoints
+    }
+}
+
+/// A device on Wi-Fi, as UniFi sees it.
+public struct WirelessDevice: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var mac: String?
+    public var accessPointID: String?
+    /// How strongly the access point hears it. Only the older endpoints say.
+    public var signal: Int?
+    public var band: Band?
+
+    public init(id: String, name: String, mac: String? = nil, accessPointID: String? = nil, signal: Int? = nil, band: Band? = nil) {
+        self.id = id
+        self.name = name
+        self.mac = mac.flatMap(MACAddress.normalize)
+        self.accessPointID = accessPointID
+        self.signal = signal
+        self.band = band
+    }
+}
+
 public struct UniFiSnapshot: Codable, Equatable, Sendable {
     public var date: Date
     public var siteName: String
@@ -58,6 +112,8 @@ public struct UniFiSnapshot: Codable, Equatable, Sendable {
     /// How strongly the access point hears this Mac. Often weaker than the reverse.
     public var thisMacSignalAtAP: Int?
     public var hasExtendedStats: Bool
+    public var networks: [WifiNetwork] = []
+    public var devices: [WirelessDevice] = []
 
     public init(date: Date, siteName: String, accessPoints: [AccessPoint], thisMacAccessPointID: String? = nil,
                 thisMacSignalAtAP: Int? = nil, hasExtendedStats: Bool = false) {
@@ -183,11 +239,17 @@ public struct UniFiClient: Sendable {
         return url
     }
 
-    public func snapshot(localIP: String?, now: Date = Date()) async throws -> UniFiSnapshot {
+    private func site() async throws -> (id: String, reference: String, name: String?) {
         let sites = try await list("sites")
         guard let site = sites.first(where: { $0["internalReference"].string == "default" }) ?? sites.first,
-              let siteID = site["id"].string
+              let id = site["id"].string
         else { throw UniFiError.noSites }
+        return (id, site["internalReference"].string ?? "default", site["name"].string)
+    }
+
+    public func snapshot(localIP: String?, now: Date = Date()) async throws -> UniFiSnapshot {
+        let site = try await site()
+        let siteID = site.id
 
         var accessPoints: [AccessPoint] = []
         for device in try await list("sites/\(siteID)/devices") {
@@ -208,18 +270,69 @@ public struct UniFiClient: Sendable {
             accessPoints[index].name += " (\((ap.mac ?? ap.id).suffix(5)))"
         }
 
-        var snapshot = UniFiSnapshot(date: now, siteName: site["name"].string ?? "UniFi", accessPoints: accessPoints)
-        if let localIP, let clients = try? await list("sites/\(siteID)/clients") {
-            snapshot.thisMacAccessPointID = clients.first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string
+        var snapshot = UniFiSnapshot(date: now, siteName: site.name ?? "UniFi", accessPoints: accessPoints)
+        snapshot.networks = await networks(siteID: siteID)
+        if let clients = try? await list("sites/\(siteID)/clients") {
+            snapshot.devices = Self.devices(clients)
+            if let localIP { snapshot.thisMacAccessPointID = clients.first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string }
         }
-        await addExtendedStats(to: &snapshot, site: site["internalReference"].string ?? "default", localIP: localIP)
+        await addExtendedStats(to: &snapshot, site: site.reference, localIP: localIP)
         return snapshot
+    }
+
+    /// Only the devices, for checking often. Three requests.
+    public func devices() async throws -> [WirelessDevice] {
+        let site = try await site()
+        var devices = Self.devices(try await list("sites/\(site.id)/clients"))
+        if let stats = try? await clientStats(site: site.reference) { Self.addSignals(stats, to: &devices) }
+        return devices
+    }
+
+    private static func devices(_ clients: [JSONValue]) -> [WirelessDevice] {
+        clients.compactMap { client in
+            guard client["type"].string == "WIRELESS", let id = client["id"].string else { return nil }
+            return WirelessDevice(id: id, name: client["name"].string ?? client["macAddress"].string ?? "Unnamed device",
+                                  mac: client["macAddress"].string, accessPointID: client["uplinkDeviceId"].string)
+        }
+    }
+
+    private static func addSignals(_ stats: [JSONValue], to devices: inout [WirelessDevice]) {
+        let byMAC = Dictionary(stats.compactMap { stat in stat["mac"].string.flatMap(MACAddress.normalize).map { ($0, stat) } }, uniquingKeysWith: { $1 })
+        for index in devices.indices {
+            guard let stat = devices[index].mac.flatMap({ byMAC[$0] }) else { continue }
+            devices[index].signal = stat["signal"].int
+            devices[index].band = band(code: stat["radio"].string)
+        }
+    }
+
+    /// Older versions of UniFi Network don't offer this, which leaves the list empty.
+    private func networks(siteID: String) async -> [WifiNetwork] {
+        var networks: [WifiNetwork] = []
+        for overview in (try? await list("sites/\(siteID)/wifi/broadcasts")) ?? [] {
+            guard let id = overview["id"].string, let details = try? await get("sites/\(siteID)/wifi/broadcasts/\(id)") else { continue }
+            networks.append(Self.network(id: id, details))
+        }
+        return networks
+    }
+
+    static func network(id: String, _ json: JSONValue) -> WifiNetwork {
+        WifiNetwork(
+            id: id, name: json["name"].string ?? "Wi-Fi",
+            isEnabled: json["enabled"].bool ?? true,
+            isForSmartHome: json["type"].string == "IOT_OPTIMIZED",
+            fastRoaming: json["securityConfiguration"]["fastRoamingEnabled"].bool,
+            bssTransition: json["bssTransitionEnabled"].bool,
+            bandSteering: json["bandSteeringEnabled"].bool,
+            handoffThreshold5: json["handoffSuggestionsConfiguration"]["band5GHzRssiThreshold"].int,
+            minimumRate2: json["basicDataRateKbpsByFrequencyGHz"]["2.4"].double.map { $0 / 1000 },
+            isLimitedToSomeAccessPoints: json["broadcastingDeviceFilter"]["type"].string != nil)
     }
 
     static func accessPoint(id: String, device: JSONValue, details: JSONValue, stats: JSONValue) -> AccessPoint {
         var radios: [AccessPoint.Radio] = details["interfaces"]["radios"].array.compactMap { radio in
             guard let band = band(gigahertz: radio["frequencyGHz"].double) else { return nil }
-            return .init(band: band, channel: radio["channel"].int, widthMHz: radio["channelWidthMHz"].int)
+            return .init(band: band, channel: radio["channel"].int, widthMHz: radio["channelWidthMHz"].int,
+                         powerMode: radio["txPowerMode"].string?.lowercased())
         }
         for radio in stats["interfaces"]["radios"].array {
             guard let band = band(gigahertz: radio["frequencyGHz"].double),
@@ -241,19 +354,26 @@ public struct UniFiClient: Sendable {
     /// Ubiquiti doesn't document API keys for them, so failure is expected on some
     /// consoles and leaves the snapshot as it was.
     private func addExtendedStats(to snapshot: inout UniFiSnapshot, site: String, localIP: String?) async {
-        guard let safeSite = site.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
-              let devices = try? await request("proxy/network/api/s/\(safeSite)/stat/device")["data"].array,
+        guard let devices = try? await olderEndpoint("device", site: site),
               !devices.isEmpty
         else { return }
         snapshot.hasExtendedStats = Self.mergeExtended(devices, into: &snapshot)
 
-        guard let localIP, let clients = try? await request("proxy/network/api/s/\(safeSite)/stat/sta")["data"].array,
-              let me = clients.first(where: { $0["ip"].string == localIP })
+        guard let clients = try? await clientStats(site: site) else { return }
+        Self.addSignals(clients, to: &snapshot.devices)
+        guard let localIP, let me = clients.first(where: { $0["ip"].string == localIP })
         else { return }
         snapshot.thisMacSignalAtAP = me["signal"].int
         if snapshot.thisMacAccessPointID == nil, let apMAC = me["ap_mac"].string.flatMap(MACAddress.normalize) {
             snapshot.thisMacAccessPointID = snapshot.accessPoints.first { $0.mac == apMAC }?.id
         }
+    }
+
+    private func clientStats(site: String) async throws -> [JSONValue] { try await olderEndpoint("sta", site: site) }
+
+    private func olderEndpoint(_ name: String, site: String) async throws -> [JSONValue] {
+        guard let site = site.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { throw UniFiError.unexpectedResponse }
+        return try await request("proxy/network/api/s/\(site)/stat/\(name)")["data"].array
     }
 
     static func mergeExtended(_ devices: [JSONValue], into snapshot: inout UniFiSnapshot) -> Bool {
@@ -277,7 +397,7 @@ public struct UniFiClient: Sendable {
                         ap.radios[r].utilizationPercent = entry["cu_total"].double
                         ap.radios[r].clientCount = entry["num_sta"].int
                     } else {
-                        ap.radios[r].powerMode = entry["tx_power_mode"].string
+                        ap.radios[r].powerMode = ap.radios[r].powerMode ?? entry["tx_power_mode"].string
                         ap.radios[r].widthMHz = ap.radios[r].widthMHz ?? entry["ht"].int
                     }
                 }

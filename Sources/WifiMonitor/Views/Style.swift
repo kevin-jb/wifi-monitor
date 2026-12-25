@@ -22,7 +22,7 @@ extension Int {
 
 extension String {
     /// Gives negative numbers in running text a real minus sign.
-    var withMinusSigns: String { replacingOccurrences(of: "(^|\\s)-(?=[0-9])", with: "$1\u{2212}", options: .regularExpression) }
+    var withMinusSigns: String { replacingOccurrences(of: "(^|[\\s(])-(?=[0-9])", with: "$1\u{2212}", options: .regularExpression) }
 }
 
 /// The scrolling body of a page.

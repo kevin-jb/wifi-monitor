@@ -172,7 +172,7 @@ private struct RadioTable: View {
         ("Width", MeasureHelp.width, { $0.widthMHz.map { "\($0) MHz" } ?? "–" }),
         ("Airtime", MeasureHelp.airtime, { format($0.utilizationPercent, "%") }),
         ("Retries", MeasureHelp.retries, { format($0.retriesPercent, "%") }),
-        ("Power", MeasureHelp.power, { $0.txPowerDBm?.dBm ?? "–" }),
+        ("Power", MeasureHelp.power, { $0.txPowerDBm?.dBm ?? $0.powerMode?.capitalized ?? "–" }),
         ("Devices", MeasureHelp.devices, { $0.clientCount.map(String.init) ?? "–" }),
     ]
 

@@ -173,7 +173,7 @@ public struct Diagnosis {
     }
 
     /// The last scan of each room you walked through.
-    private var walkScans: [(scan: RoomScan, source: CheckSource)] {
+    var walkScans: [(scan: RoomScan, source: CheckSource)] {
         recordings.filter { $0.kind == .walk }.flatMap { walk in
             Dictionary(grouping: walk.scans ?? [], by: \.roomID).values.compactMap { $0.max { $0.date < $1.date } }
                 .filter { roomNames[$0.roomID] != nil }
