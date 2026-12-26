@@ -9,7 +9,7 @@ private final class FakeConsole: ReadOnlyTransport, @unchecked Sendable {
     func get(_ url: URL, headers: [String: String]) async throws -> (status: Int, body: Data) {
         requested.append(url)
         keys.insert(headers["X-API-KEY"] ?? "")
-        let path = url.path.replacingOccurrences(of: "/proxy/network/", with: "")
+        let path = url.host == "api.ui.com" ? url.path : url.path.replacingOccurrences(of: "/proxy/network/", with: "")
         let (status, body) = answers[path + (url.query.map { "?" + $0 } ?? "")] ?? answers[path] ?? (404, "")
         return (status, Data(body.utf8))
     }
@@ -109,11 +109,85 @@ final class UniFiTests: XCTestCase {
         XCTAssertEqual(APDirectory(learned: learned).name("ae:bb:cc:dd:ee:01"), "Loft", "without UniFi it's the best there is")
     }
 
+    /// Without BSSIDs from UniFi, which is common through the cloud.
+    func testDirectoryKnowsHowUniFiDerivesBSSIDs() {
+        let directory = APDirectory(known: [
+            AccessPoint(id: "1", name: "Newer", mac: "68:bb:cc:6d:9d:82"), AccessPoint(id: "2", name: "Older", mac: "fc:bb:cc:e5:4c:3a"),
+        ])
+        for bssid in ["68:bb:cc:6d:9d:83", "6a:bb:cc:4d:9d:84", "6a:bb:cc:1d:9d:83"] { XCTAssertEqual(directory.name(bssid), "Newer", bssid) }
+        for bssid in ["fc:bb:cc:e6:4c:3a", "02:bb:cc:e7:4c:3a"] { XCTAssertEqual(directory.name(bssid), "Older", bssid) }
+        for neighbour in ["6a:bb:cc:4d:9e:84", "6a:bb:cc:4d:9d:c4", "6a:bb:cd:4d:9d:84"] { XCTAssertNil(directory.name(neighbour), neighbour) }
+
+        let batch = APDirectory(known: [
+            AccessPoint(id: "1", name: "One", mac: "68:bb:cc:6d:9d:82"), AccessPoint(id: "2", name: "Two", mac: "68:bb:cc:6e:9d:80"),
+        ])
+        XCTAssertNil(batch.name("6a:bb:cc:4d:9d:84"), "could be either")
+        XCTAssertEqual(batch.name("6a:bb:cc:6e:9d:81"), "Two", "the closer match wins")
+    }
+
     func testDirectoryDoesNotGuessBetweenLookalikes() {
         let twins = UniFiSnapshot(date: Date(), siteName: "s", accessPoints: [
             AccessPoint(id: "1", name: "One", mac: "aa:bb:cc:dd:ee:00"), AccessPoint(id: "2", name: "Two", mac: "aa:bb:cc:dd:ee:80"),
         ])
         XCTAssertNil(APDirectory(snapshot: twins).name("ae:bb:cc:dd:ee:01"))
         XCTAssertEqual(APDirectory(snapshot: twins, learned: ["ae:bb:cc:dd:ee:01": "One"]).name("ae:bb:cc:dd:ee:01"), "One")
+    }
+
+    // MARK: Cloud
+
+    /// The console's answers, as the connector passes them on.
+    private func cloud() -> FakeConsole {
+        let c = FakeConsole()
+        for (path, answer) in console().answers { c.answers["/v1/connector/consoles/C:1/proxy/network/" + path] = answer }
+        return c
+    }
+
+    func testCloudReadsTheSameThroughTheConnector() async throws {
+        let c = cloud()
+        let client = UniFiClient(cloudConsole: "C:1", apiKey: " key\n", transport: c)
+        var home = try await client.snapshot(localIP: "192.168.1.50")
+        XCTAssertEqual(home.accessPoints.map(\.name), ["Loft"])
+        XCTAssertEqual(home.accessPoints[0].radios[1].retriesPercent, 12.5)
+        XCTAssertEqual(home.thisMacAccessPointID, "A")
+        XCTAssertEqual(c.keys, ["key"])
+        XCTAssertTrue(c.requested.allSatisfy { $0.scheme == "https" && $0.host == "api.ui.com" })
+
+        home.forgetThisMac(unlessOn: "ae:bb:cc:dd:ee:1")
+        XCTAssertEqual(home.thisMacAccessPointID, "A")
+        for elsewhere in ["12:34:56:78:9a:bc", nil] {
+            var away = home
+            away.forgetThisMac(unlessOn: elsewhere)
+            XCTAssertNil(away.thisMacAccessPointID, "another device has the same IP address at home")
+        }
+    }
+
+    func testCloudConsoles() async throws {
+        let c = FakeConsole()
+        c.answers["/v1/hosts"] = (200, #"{"data":[{"id":"AABBCCDDEEFF00:1","reportedState":null},{"id":"X","isBlocked":true}],"nextToken":"T:2"}"#)
+        c.answers["/v1/hosts?nextToken=T:2"] = (200, #"{"data":[{"id":"B","isBlocked":false,"reportedState":{"name":"Cabin","hostname":"udm"}}]}"#)
+        let consoles = try await UniFiClient.cloudConsoles(apiKey: "k", transport: c)
+        XCTAssertEqual(consoles.map(\.id), ["AABBCCDDEEFF00:1", "B"])
+        XCTAssertEqual(consoles.map(\.name), ["Console AABBCCDDEEFF", "Cabin"])
+    }
+
+    func testCloudErrors() async throws {
+        let c = FakeConsole()
+        for (answer, expected) in [((401, ""), UniFiError.cloudUnauthorized), ((403, ""), .cloudForbidden), ((429, ""), .cloudBusy),
+                                   ((408, ""), .cloudCannotReachConsole), ((502, ""), .cloudCannotReachConsole), ((200, #"{"data":[]}"#), .noConsoles)] {
+            c.answers["/v1/hosts"] = answer
+            do { _ = try await UniFiClient.cloudConsoles(apiKey: "k", transport: c); XCTFail("expected \(expected)") }
+            catch { XCTAssertEqual(error as? UniFiError, expected) }
+        }
+    }
+
+    func testCloudKeyRights() async {
+        let c = FakeConsole()
+        let unknown = await UniFiClient.cloudKeyCanWrite(apiKey: "k", transport: c)
+        XCTAssertNil(unknown)
+        for writes in [true, false] {
+            c.answers["/v1/whoami"] = (200, #"{"data":{"reach":[{"surface":"site-manager","writes":false},{"surface":"connector","allowed":true,"writes":\#(writes)}]}}"#)
+            let answer = await UniFiClient.cloudKeyCanWrite(apiKey: "k", transport: c)
+            XCTAssertEqual(answer, writes)
+        }
     }
 }

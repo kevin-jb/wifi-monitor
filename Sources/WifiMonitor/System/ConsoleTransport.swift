@@ -13,22 +13,28 @@ struct UntrustedCertificate: LocalizedError, Equatable {
     }
 }
 
-/// HTTPS GET requests to the UniFi console, and nothing else.
+/// HTTPS GET requests to the UniFi console or Ubiquiti's cloud, and nothing else.
 ///
 /// Consoles normally have a self-signed certificate. Rather than turning checks
 /// off, the user approves its fingerprint once and only that certificate is
 /// accepted afterwards.
 final class ConsoleTransport: NSObject, ReadOnlyTransport, URLSessionTaskDelegate, @unchecked Sendable {
     private let trusted: String?
+    private let isCloud: Bool
     private let lock = NSLock()
     private var rejected: String?
     private var session: URLSession!
 
-    init(trustedFingerprint: String?) {
+    /// For Ubiquiti's cloud, whose certificate must pass the normal checks. Nobody is asked to approve another.
+    static func cloud() -> ConsoleTransport { ConsoleTransport(trustedFingerprint: nil, isCloud: true) }
+
+    init(trustedFingerprint: String?, isCloud: Bool = false) {
         trusted = trustedFingerprint
+        self.isCloud = isCloud
         super.init()
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
+        // The cloud gives the console 25 seconds to answer.
+        configuration.timeoutIntervalForRequest = isCloud ? 30 : 10
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
@@ -53,7 +59,7 @@ final class ConsoleTransport: NSObject, ReadOnlyTransport, URLSessionTaskDelegat
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        guard !isCloud, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
             return completionHandler(.performDefaultHandling, nil)
         }
