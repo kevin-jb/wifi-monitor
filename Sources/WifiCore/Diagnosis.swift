@@ -21,6 +21,43 @@ public struct Finding: Codable, Identifiable, Equatable, Sendable {
         var comparesRooms: Bool { self == .slow }
         /// One finding covers every room it was seen in.
         var combinesRooms: Bool { [.dns, .crowded, .ownOverlap, .oddChannel, .internetLimit, .bufferbloat, .internetLoss].contains(self) }
+
+        /// What it takes for the app to report it, for a reader who can't see the code. Keep
+        /// it next to the numbers: change one, and change the other.
+        var rule: String {
+            switch self {
+            case .sticky: "The Mac stayed on one access point although another of yours was at least 10 dB stronger on the same or a faster band."
+            case .weak: "The signal is -70 dBm or weaker, and no clearly stronger access point of yours was available."
+            case .band: "The Mac was on 2.4 GHz although your network was available on a faster band at -70 dBm or better."
+            case .noise: "The signal is better than -70 dBm, but less than 20 dB above the noise."
+            case .link: "To the router, 2% or more of the pings were lost, jitter was 10 ms or more, or the typical delay was 25 ms or more."
+            case .slow: "The download ran at less than half the speed of the fastest spot, although the signal is better than -70 dBm."
+            case .dns: "The internet answered pings, but none of the network's DNS servers answered."
+            case .crowded: "At least 4 access points of neighbours on 2.4 GHz, or 3 on another band, overlap the channel in use at -80 dBm or stronger."
+            case .ownOverlap: "Two of your own access points use overlapping channels, heard at -80 dBm or stronger."
+            case .oddChannel: "The 2.4 GHz channel is not 1, 6 or 11."
+            case .internetLimit: "Every spot reached at least 75% of the fastest download, and that is less than 35% of the Wi-Fi link rate."
+            case .bufferbloat: "While the connection was busy, it managed fewer than 300 round trips per minute, as the median of spots with a signal better than -70 dBm."
+            case .internetLoss: "At least 4% of the pings to the internet were lost, but less than 1% of those to the router."
+            case .lateRoam: "During a recording, the Mac waited until -73 dBm or weaker before it moved to an access point at least 8 dB stronger."
+            case .roamGap: "Two or more replies from the router were lost while the Mac switched access points."
+            case .bouncing: "The Mac stayed in one place but switched access points 4 or more times within 5 minutes."
+            case .disconnects: "Wi-Fi disconnected during a recording."
+            case .routerDrops: "The router and the internet both stopped answering for at least two checks in a row while Wi-Fi was connected."
+            case .internetDrops: "The internet stopped answering for at least two checks in a row while the router still answered."
+            case .unexplainedDrops: "The internet stopped answering for at least two checks in a row, and this router never answers pings, so the side isn't known."
+            case .dnsDrops: "No DNS server answered for at least two checks in a row while the internet did."
+            case .patchy: "In a stretch of 5 minutes or longer, 5% or more of the replies were lost. A single stretch counts from 10% or 10 minutes."
+            case .delayed: "In a stretch of 5 minutes or longer, replies typically took 100 ms or longer, for the internet on top of the router's delay."
+            case .offline: "UniFi reports the access point as offline."
+            case .busy: "UniFi reports that the channel is in use at least 60% of the time."
+            case .retries: "UniFi reports that at least 20% of the transmissions had to be repeated."
+            case .power: "The 2.4 GHz transmit power is set to High."
+            case .width: "The 2.4 GHz channel is wider than 20 MHz."
+            case .mesh: "The access point is connected by wireless mesh instead of a cable."
+            case .firmware: "UniFi offers a firmware update for the access point."
+            }
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -196,6 +233,13 @@ public struct Diagnosis {
 
     // MARK: Channels
 
+    /// Networks of other people. Guest and smart home networks from your own access points
+    /// aren't. Those without an address are left out, because they could be anyone's.
+    static func neighbours(of link: WifiSample, heard: [HeardNetwork], directory: APDirectory) -> [HeardNetwork] {
+        let own = Set((heard.filter { $0.ssid != nil && $0.ssid == link.ssid }.map(\.bssid) + [link.bssid]).compactMap { $0.map(directory.identity) })
+        return heard.filter { network in network.bssid.map { directory.name($0) == nil && !own.contains(directory.identity($0)) } ?? false }
+    }
+
     private func interference() -> [Finding] {
         struct Key: Hashable { var band: Band; var channel: Int; var width: Int }
         var crowded: [Key: (rooms: [RoomSummary], most: Int)] = [:]
@@ -209,10 +253,8 @@ public struct Diagnosis {
                 $0.bssid != nil && $0.bssid != current && $0.rssi >= -80
                     && Channels.overlap(link, ($0.channel, $0.band, $0.widthMHz))
             }
-            let mine = Set(room.measurement.heard.filter { $0.ssid == ssid }.compactMap { $0.bssid.map(directory.identity) })
-                .union([directory.identity(current)])
-            // Guest and IoT networks from the same access points are not neighbours.
-            let neighbours = Set(overlapping.compactMap { $0.bssid.map(directory.identity) }).subtracting(mine)
+            let neighbours = Set(Self.neighbours(of: room.link, heard: room.measurement.heard, directory: directory).filter(overlapping.contains)
+                .compactMap { $0.bssid.map(directory.identity) })
             if neighbours.count >= (band == .ghz2 ? 4 : 3) {
                 let key = Key(band: band, channel: channel, width: room.link.widthMHz ?? 20)
                 let old = crowded[key]

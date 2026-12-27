@@ -83,6 +83,7 @@ final class ShareNamesTests: XCTestCase {
     /// A time in brackets looks like the end of an address.
     func testYourOwnWordsKeepTheirTimes() {
         let names = ShareNames(directory: APDirectory(snapshot: sameNames), addresses: [], text: ["U6 Pro (30:00) was too loud"])
-        XCTAssertEqual(names.cleanNote("Moved U6 Pro (10:00) after lunch (12:30)"), "Moved U6 Pro A after lunch (12:30)")
+        let typed = TypedText(names: names, ownNetworks: [], otherNetworks: [], keep: [])
+        XCTAssertEqual(typed.long("Moved U6 Pro (10:00) after lunch (12:30)").text, "Moved U6 Pro A after lunch (12:30)")
     }
 }

@@ -51,6 +51,12 @@ public struct RecordingEvent: Identifiable, Equatable, Sendable {
 
     public var id: String { "\(start.timeIntervalSince1970)-\(kind)" }
     public var duration: TimeInterval { end.timeIntervalSince(start) }
+
+    /// Switching access points is normal unless it was late or interrupted traffic.
+    var isTrouble: Bool {
+        if case .roam(let roam) = kind { return roam.wasLate || roam.lostProbes >= 2 }
+        return true
+    }
 }
 
 /// An unbroken stretch of a walk spent in one room.

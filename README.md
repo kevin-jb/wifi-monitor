@@ -92,7 +92,7 @@ Results describe your Mac. Phones and smart home devices usually have weaker rad
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/WiFi Monitor`. The first time version 0.4.2 or later opens your data, it keeps a copy as `data-0.4.json`, because older versions don't know spots and would drop them. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A".
+Everything stays in `~/Library/Application Support/WiFi Monitor`. The first time version 0.4.2 or later opens your data, it keeps a copy as `data-0.4.json`, because older versions don't know spots and would drop them. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. In the notes you typed, your own network's name becomes "Home network" and others become "a neighbour's network". Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A".
 
 ## Development
 
