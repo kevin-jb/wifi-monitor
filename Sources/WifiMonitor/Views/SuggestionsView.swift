@@ -46,7 +46,7 @@ struct SuggestionsView: View {
         }
         .sheet(item: $fixing) { issue in FixSheet(issue: issue) { model.markFixed(issue.id, note: $0) } }
         .fileExporter(isPresented: $exporting, document: report,
-                      contentType: UTType(filenameExtension: "md") ?? .plainText, defaultFilename: "Wi-Fi report") { result in
+                      contentType: TextFile.markdown, defaultFilename: "Wi-Fi report") { result in
             if case .failure(let error) = result { model.errorMessage = error.localizedDescription }
         }
     }
@@ -93,11 +93,15 @@ struct SuggestionsView: View {
     }
 }
 
-private struct TextFile: FileDocument {
-    static let readableContentTypes: [UTType] = [UTType(filenameExtension: "md") ?? .plainText, .plainText]
-    var text: String
+/// A file to export, byte for byte.
+struct TextFile: FileDocument {
+    static let markdown = UTType(filenameExtension: "md") ?? .plainText
+    static let readableContentTypes: [UTType] = [markdown, .plainText, .json]
+    var data: Data
+    var type = markdown
 
-    init(text: String) { self.text = text }
-    init(configuration: ReadConfiguration) throws { text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self) }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
+    init(text: String) { data = Data(text.utf8) }
+    init(json: Data) { data = json; type = .json }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

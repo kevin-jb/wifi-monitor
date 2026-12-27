@@ -13,6 +13,8 @@ final class HomeFileTests: XCTestCase {
         XCTAssertEqual(try store.loadHome(), HomeFile())
         var home = HomeFile()
         home.profile = DemoData.home(DemoData.data().rooms)
+        home.hidesNames = true
+        home.lastPackage = 4
         try store.save(home)
         XCTAssertEqual(try store.loadHome(), home)
     }
@@ -24,6 +26,13 @@ final class HomeFileTests: XCTestCase {
         XCTAssertThrowsError(try store.loadHome()) { XCTAssertEqual($0 as? HomeFile.Unreadable, .newerVersion) }
         XCTAssertThrowsError(try store.save(HomeFile()))
         XCTAssertEqual(try Data(contentsOf: file), newer)
+    }
+
+    func testAFileFromTheFirstVersionOpens() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let profile = String(decoding: try JSONEncoder().encode(HomeProfile()), as: UTF8.self)
+        try Data("{\"version\":1,\"profile\":\(profile)}".utf8).write(to: file)
+        XCTAssertEqual(try store.loadHome(), HomeFile())
     }
 
     func testADamagedFileStaysAsItIs() throws {

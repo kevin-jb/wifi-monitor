@@ -80,6 +80,43 @@ public struct Store: Sendable {
         try write(home, to: homeFile)
     }
 
+    // MARK: Packages
+
+    private var packagesFolder: URL { folder.appendingPathComponent("packages") }
+    private func packageFile(_ number: Int, _ ending: String) -> URL { packagesFolder.appendingPathComponent("\(number).\(ending)") }
+
+    /// The number for the next package. Files count too, in case they came from another Mac.
+    public func nextPackage(after last: Int) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: packagesFolder, includingPropertiesForKeys: nil)) ?? []
+        return max(last, files.compactMap { Int($0.lastPathComponent.prefix { $0 != "." }) }.max() ?? 0) + 1
+    }
+
+    /// Keeps the exact bytes. A package never changes, so its number has to be free.
+    public func save(_ package: SavedPackage) throws {
+        try FileManager.default.createDirectory(at: packagesFolder, withIntermediateDirectories: true)
+        try package.draft.json.write(to: packageFile(package.number, "json"), options: .withoutOverwriting)
+        try write(package.draft.ids, to: packageFile(package.number, "ids.json"))
+    }
+
+    /// Newest first. Unreadable ones are left on disk and skipped.
+    public func loadPackages() -> [SavedPackage] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: packagesFolder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { file -> SavedPackage? in
+            guard file.pathExtension == "json", let number = Int(file.deletingPathExtension().lastPathComponent),
+                  let json = try? Data(contentsOf: file), let package = try? ScanPackage(json: json) else { return nil }
+            // Without them it still opens. Only fixes can't be linked to suggestions.
+            let ids = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: packageFile(number, "ids.json")))) ?? [:]
+            return SavedPackage(number: number, draft: PackageDraft(package: package, json: json, ids: ids, replaced: []))
+        }.sorted { $0.number > $1.number }
+    }
+
+    public func delete(package number: Int) throws {
+        try FileManager.default.removeItem(at: packageFile(number, "json"))
+        try? FileManager.default.removeItem(at: packageFile(number, "ids.json"))
+    }
+
+    // MARK: Recordings
+
     /// Newest first. Unreadable recordings are left on disk and skipped.
     public func loadRecordings() -> [Recording] {
         let files = (try? FileManager.default.contentsOfDirectory(at: recordingsFolder, includingPropertiesForKeys: nil)) ?? []

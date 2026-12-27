@@ -62,6 +62,12 @@ final class PackageExportTests: XCTestCase {
         XCTAssertFalse(text.contains("Optional"))
     }
 
+    func testAnEarlierPackageKeepsItsInstructions() throws {
+        var draft = try PackageBuilder.build(DemoData.input(now: now))
+        draft.package.instructions = "Older ones"
+        XCTAssertTrue(PackageExport.markdown(draft).hasPrefix("Older ones\n"))
+    }
+
     // MARK: The packages for checking the advice
 
     func testDemoPackages() throws {
