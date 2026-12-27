@@ -72,6 +72,65 @@ public enum DemoData {
         return data
     }
 
+    /// A made-up home of ten rooms with every kind of data, to see how large a package gets.
+    public static func largeHome(now: Date = Date()) -> PackageInput {
+        let names = ["Hallway upstairs", "Hallway downstairs", "Living room", "Attic", "Garden house", "Garage"]
+        let accessPoints = names.enumerated().map { i, name in
+            AccessPoint(id: "ap-\(i)", name: name, model: "U6 Pro", mac: "02:00:00:0\(i):00:00", radios: Band.allCases.enumerated().map { j, band in
+                .init(band: band, channel: [6, 44, 37][j], widthMHz: [20, 80, 160][j], retriesPercent: 9.4, txPowerDBm: 22, powerMode: "high", utilizationPercent: 66.5, clientCount: 14)
+            }, wirelessUplink: i > 3)
+        }
+        func own(_ room: Int, _ ap: Int) -> HeardNetwork {
+            let band = Band.allCases[(room + ap) % 3]
+            return HeardNetwork(ssid: ssid, bssid: "02:00:00:0\(ap):00:0\(band == .ghz2 ? 1 : band == .ghz5 ? 2 : 3)", rssi: -45 - (room * 7 + ap * 11) % 40, channel: [6, 44, 37][Band.allCases.firstIndex(of: band)!], band: band, widthMHz: 80)
+        }
+        var data = SavedData()
+        for r in 0..<10 {
+            let room = Room(name: "Upstairs bedroom \(r + 1)")
+            data.rooms.append(room)
+            for (age, better) in [(20.0, 0), (0.0, 9)] {
+                let date = now.addingTimeInterval(-age * 86_400 + Double(r) * 300 - 7_200)
+                let link = own(r, 0)
+                let times = (0..<70).map { 6 + Double($0 * 7 % 13) * 1.7 }
+                var m = RoomMeasurement(spotID: room.id, date: date, samples: (0..<25).map {
+                    WifiSample(date: date.addingTimeInterval(Double($0)), ssid: ssid, bssid: link.bssid, rssi: link.rssi - 12 + better + $0 % 5, noise: -90 - $0 % 3, txRateMbps: 432.4 + Double($0 % 4) * 72,
+                               channel: link.channel, band: link.band, widthMHz: 80, phyMode: "Wi-Fi 6E")
+                }, gatewayPing: PingResult(host: "192.0.2.1", sent: 70, received: 69, timesMs: times), internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50, timesMs: times.map { $0 + 11.3 }),
+                speed: SpeedResult(downMbps: 410.2 - Double(r) * 31, upMbps: 41.9, responsivenessRPM: 240, idleLatencyMs: 14.2),
+                heard: (0..<6).map { own(r, $0) } + (0..<24).map { HeardNetwork(ssid: "Neighbour \($0)", bssid: "06:0\($0 / 10):0\($0 % 10):00:00:01", rssi: -62 - $0 % 9, channel: $0 < 12 ? 1 + $0 : 36 + ($0 - 12) * 4, band: $0 < 12 ? .ghz2 : .ghz5, widthMHz: 20) })
+                m.dns = PingResult(host: "dns", sent: 3, received: 3, timesMs: [11.2, 12, 19.7])
+                m.afterReconnect = false
+                data.measurements.append(m)
+            }
+        }
+        let signal = data.measurements[1].samples[0]
+        var walk = Recording(kind: .walk, intervalSeconds: 1), watch = Recording(kind: .watch, intervalSeconds: 5)
+        for i in 0..<600 {
+            var sample = signal
+            sample.bssid = own(i / 60, i % 60 < 20 ? 0 : 1).bssid
+            sample.rssi = i % 60 < 20 ? -77 : -55
+            walk.points.append(RecordingPoint(date: now.addingTimeInterval(Double(i) - 3_600), sample: sample, gateway: .reply(ms: 5), internet: .reply(ms: 18), spotID: data.rooms[i / 60].id))
+        }
+        walk.scans = data.rooms.enumerated().map { r, room in RoomScan(date: walk.points[r * 60 + 30].date, spotID: room.id, link: walk.points[r * 60 + 30].sample!, heard: (0..<6).map { own(r, $0) }) }
+        for i in 0..<7_200 {
+            watch.points.append(RecordingPoint(date: now.addingTimeInterval(Double(i) * 5 - 60_000), sample: signal, gateway: .reply(ms: 5), internet: i % 60 < 4 ? .lost : .reply(ms: 18)))
+        }
+        var unifi = UniFiSnapshot(date: now.addingTimeInterval(-9_000), siteName: "Large house", accessPoints: accessPoints, thisMacAccessPointID: "ap-0", thisMacSignalAtAP: -61, hasExtendedStats: true)
+        let first = unifi
+        unifi.date = now
+        let directory = APDirectory(snapshot: unifi)
+        for part in [data.measurements.filter { $0.date < now.addingTimeInterval(-86_400) }, data.measurements] {
+            data.issues.record(Diagnosis(rooms: RoomSummary.latest(rooms: data.rooms, measurements: part), allRooms: data.rooms, recordings: [walk, watch], unifi: unifi, directory: directory))
+        }
+        for i in data.issues.indices.prefix(5) { data.issues[i].fixes = [Issue.Fix(date: now.addingTimeInterval(-10 * 86_400), note: "Moved the access point out of the cupboard and lowered its power by one step")] }
+        var home = HomeProfile()
+        home.kind = .house
+        home.areaM2 = 260
+        home.problems = (0..<4).map { HomeProfile.Problem(text: "Calls drop most evenings, usually when somebody streams TV in the next room", rooms: [data.rooms[$0].id], when: "Evenings", devices: "Work laptop") }
+        home.rooms = Dictionary(uniqueKeysWithValues: data.rooms.map { ($0.id, .init(floor: "First floor", use: "Video calls and streaming", hasAccessPoint: true)) })
+        return PackageInput(data: data, recordings: [walk, watch], unifi: [first, unifi], directory: directory, home: home, number: 1, date: now)
+    }
+
     /// Living room to office and back, with a late roam on the way.
     public static func walk(rooms: [Room], now: Date = Date()) -> Recording {
         var recording = Recording(kind: .walk, intervalSeconds: 1)

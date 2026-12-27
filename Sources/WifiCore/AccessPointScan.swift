@@ -31,6 +31,7 @@ public struct AccessPointScan: Equatable, Sendable {
         public var rssi: Int
         /// The Mac was connected to it when the scan finished.
         public var isInUse: Bool
+        public var bssid: String
         public var id: String
     }
 
@@ -61,7 +62,7 @@ public struct AccessPointScan: Equatable, Sendable {
             guard isSameNetwork || directory.name(bssid) != nil else { continue }
             let id = id(bssid, network.band)
             if let known = strongest[id], known.rssi >= network.rssi { continue }
-            strongest[id] = Radio(name: directory.label(bssid), band: network.band, channel: network.channel, rssi: network.rssi, isInUse: id == inUse, id: id)
+            strongest[id] = Radio(name: directory.label(bssid), band: network.band, channel: network.channel, rssi: network.rssi, isInUse: id == inUse, bssid: bssid, id: id)
         }
         return strongest.values.sorted { ($1.rssi, $0.id) < ($0.rssi, $1.id) }
     }

@@ -7,9 +7,12 @@ public enum Report {
     /// network names are left out because they can reveal where someone lives.
     public static func markdown(rooms: [RoomSummary], issues: [IssueState], recordings: [Recording], directory: APDirectory, date: Date = Date()) -> String {
         let minutes = formatter(.short)
-        let names = ShareNames(directory: directory, addresses: ownAddresses(rooms: rooms, recordings: recordings),
+        let around = Surroundings(measurements: rooms.map(\.measurement), recordings: recordings)
+        let names = ShareNames(directory: directory, addresses: around.addresses,
                                text: issues.flatMap { [$0.finding.title, $0.finding.evidence] + $0.finding.suggestions })
         func line(_ text: String) -> String { oneLine(names.clean(text)) }
+        let typed = TypedText(names: names, ownNetworks: around.ownNetworks, otherNetworks: around.otherNetworks,
+                              keep: Set(rooms.flatMap { [$0.place.roomName, $0.place.spotName] } + directory.accessPoints.map(\.name)))
         var lines = ["# Wi-Fi report", "", minutes.string(from: date), ""]
         if !rooms.isEmpty { lines += table(rooms, names: names) + [""] }
 
@@ -26,7 +29,7 @@ public enum Report {
         for issue in fixed {
             lines += ["### \(line(issue.finding.title))", ""]
             guard let fix = issue.fixes.last else { continue }
-            let note = oneLine(names.cleanNote(fix.note))
+            let note = oneLine(typed.long(fix.note).text)
             lines += ["Fixed \(minutes.string(from: fix.date))." + (note.isEmpty ? "" : " What was changed: \(note)"), ""]
         }
 
@@ -56,19 +59,13 @@ public enum Report {
     /// Exact times, so that they can be compared with a provider's or router's log.
     private static func problems(in recording: Recording, directory: APDirectory, names: ShareNames) -> [String] {
         let seconds = formatter(.medium)
-        let found = RecordingAnalysis.events(in: recording, directory: directory).filter(isTrouble)
+        let found = RecordingAnalysis.events(in: recording, directory: directory).filter(\.isTrouble)
         var lines = ["### \(recording.kind == .walk ? "Walk Test" : "Drop Monitor"), \(seconds.string(from: recording.start ?? .distantPast))", "",
                      "Recorded for \(length(RecordingAnalysis.activeTime(of: recording))).", ""]
         guard !found.isEmpty else { return lines + ["No problems."] }
         if found.count > problemLimit { lines += ["The newest \(problemLimit) of \(found.count) problems.", ""] }
         lines += ["| Start | Length | Cause |", "|---|---|---|"]
         return lines + found.suffix(problemLimit).map { row([seconds.string(from: $0.start), length($0.duration), cause($0, names: names)]) }
-    }
-
-    /// Switching access points is normal unless it was late or interrupted traffic.
-    private static func isTrouble(_ event: RecordingEvent) -> Bool {
-        if case .roam(let roam) = event.kind { return roam.wasLate || roam.lostProbes >= 2 }
-        return true
     }
 
     private static func cause(_ event: RecordingEvent, names: ShareNames) -> String {
@@ -95,17 +92,6 @@ public enum Report {
             return what + (roam.wasLate ? " later than it should" : "") + (roam.lostProbes >= 2 ? ", with a short interruption" : "")
                 + ", \(roam.rssiBefore) to \(roam.rssiAfter) dBm"
         }
-    }
-
-    /// The addresses of your own access points in what the report covers.
-    private static func ownAddresses(rooms: [RoomSummary], recordings: [Recording]) -> Set<String> {
-        func own(_ link: WifiSample, _ heard: [HeardNetwork]) -> [String] {
-            [link.bssid].compactMap { $0 } + heard.filter { $0.ssid != nil && $0.ssid == link.ssid }.compactMap(\.bssid)
-        }
-        return Set(rooms.flatMap { room in own(room.link, room.measurement.heard) + room.measurement.samples.compactMap(\.bssid) }
-            + recordings.flatMap { recording in
-                recording.points.compactMap { $0.sample?.bssid } + (recording.scans ?? []).flatMap { own($0.link, $0.heard) }
-            })
     }
 
     // MARK: Wording
