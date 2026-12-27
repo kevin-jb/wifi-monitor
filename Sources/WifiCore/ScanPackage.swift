@@ -39,6 +39,7 @@ public struct ScanPackage: Codable, Equatable, Sendable {
     /// Such as "package-7".
     public var package: String
     public var madeAt: String
+    public var instructions = AgentInstructions.text
     /// The kinds of data in here.
     public var contains: [String]
     public var scan: Scan

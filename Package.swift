@@ -6,6 +6,8 @@ import PackageDescription
 var products: [Product] = [.library(name: "WifiCore", targets: ["WifiCore"])]
 var targets: [Target] = [
     .target(name: "WifiCore"),
+    // Writes the demo home as packages, to check what an AI makes of them.
+    .executableTarget(name: "DemoPackages", dependencies: ["WifiCore"]),
     .testTarget(name: "WifiCoreTests", dependencies: ["WifiCore"]),
 ]
 
