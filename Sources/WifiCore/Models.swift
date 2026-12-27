@@ -94,19 +94,14 @@ public struct SpeedResult: Codable, Equatable, Sendable {
     }
 }
 
-public struct Room: Codable, Identifiable, Equatable, Hashable, Sendable {
-    public var id: UUID
-    public var name: String
-
-    public init(id: UUID = UUID(), name: String) {
-        self.id = id
-        self.name = name
-    }
-}
-
 public struct RoomMeasurement: Codable, Identifiable, Equatable, Sendable {
+    /// Saved as `roomID` since before rooms had spots.
+    enum CodingKeys: String, CodingKey {
+        case id, spotID = "roomID", date, samples, gatewayPing, internetPing, speed, heard, otherRouteActive, problems, dns, afterReconnect
+    }
+
     public var id: UUID
-    public var roomID: UUID
+    public var spotID: UUID
     public var date: Date
     public var samples: [WifiSample]
     public var gatewayPing: PingResult?
@@ -125,12 +120,12 @@ public struct RoomMeasurement: Codable, Identifiable, Equatable, Sendable {
     /// access point. That can hide a roaming problem.
     public var afterReconnect: Bool?
 
-    public init(id: UUID = UUID(), roomID: UUID, date: Date, samples: [WifiSample],
+    public init(id: UUID = UUID(), spotID: UUID, date: Date, samples: [WifiSample],
                 gatewayPing: PingResult? = nil, internetPing: PingResult? = nil,
                 speed: SpeedResult? = nil, heard: [HeardNetwork] = [],
                 otherRouteActive: Bool = false, problems: [String] = []) {
         self.id = id
-        self.roomID = roomID
+        self.spotID = spotID
         self.date = date
         self.samples = samples
         self.gatewayPing = gatewayPing
@@ -151,12 +146,14 @@ public enum Probe: Codable, Equatable, Sendable {
 }
 
 public struct RecordingPoint: Codable, Equatable, Sendable {
+    enum CodingKeys: String, CodingKey { case date, sample, gateway, internet, spotID = "roomID", secondInternet, web, dns }
+
     public var date: Date
     /// Nil when the Mac was not connected to Wi-Fi.
     public var sample: WifiSample?
     public var gateway: Probe
     public var internet: Probe
-    public var roomID: UUID?
+    public var spotID: UUID?
     // Optional, because recordings saved by earlier versions have none of these.
     /// A ping to a second server, so that one server's trouble isn't mistaken for an outage.
     public var secondInternet: Probe?
@@ -165,7 +162,7 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
     /// A lookup through the DNS servers of the Wi-Fi network.
     public var dns: Probe?
 
-    public init(date: Date, sample: WifiSample?, gateway: Probe = .notRun, internet: Probe = .notRun, roomID: UUID? = nil,
+    public init(date: Date, sample: WifiSample?, gateway: Probe = .notRun, internet: Probe = .notRun, spotID: UUID? = nil,
                 secondInternet: Probe? = nil, web: Probe? = nil, dns: Probe? = nil) {
         self.secondInternet = secondInternet
         self.web = web
@@ -174,7 +171,7 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
         self.sample = sample
         self.gateway = gateway
         self.internet = internet
-        self.roomID = roomID
+        self.spotID = spotID
     }
 
     /// Neither the router nor anything beyond it answered. If the internet replied,
@@ -188,19 +185,21 @@ public struct RecordingPoint: Codable, Equatable, Sendable {
     public var internetLost: Bool { internet == .lost && !internetWorks }
 }
 
-/// The access points heard from one room during a walk.
+/// The access points heard from one spot during a walk.
 public struct RoomScan: Codable, Equatable, Sendable {
+    enum CodingKeys: String, CodingKey { case date, spotID = "roomID", link, heard }
+
     /// When the scan started.
     public var date: Date
-    public var roomID: UUID
+    public var spotID: UUID
     /// The Mac's link just before the scan, which can itself make the Mac switch.
     public var link: WifiSample
     /// Empty if the scan failed.
     public var heard: [HeardNetwork]
 
-    public init(date: Date, roomID: UUID, link: WifiSample, heard: [HeardNetwork]) {
+    public init(date: Date, spotID: UUID, link: WifiSample, heard: [HeardNetwork]) {
         self.date = date
-        self.roomID = roomID
+        self.spotID = spotID
         self.link = link
         self.heard = heard
     }

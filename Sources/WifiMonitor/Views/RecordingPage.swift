@@ -44,9 +44,9 @@ struct RecordingPage: View {
                 PanelRow {
                     // Wraps, so that no room is hidden off to the side while you walk.
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                        ForEach(model.saved.rooms) { room in
-                            let isHere = model.walkRoom == room.id
-                            Button { model.walkRoom = isHere ? nil : room.id } label: { Text(room.name).frame(maxWidth: .infinity) }
+                        ForEach(model.saved.places) { place in
+                            let isHere = model.walkSpot == place.id
+                            Button { model.walkSpot = isHere ? nil : place.id } label: { Text(place.name).frame(maxWidth: .infinity) }
                                 .buttonStyle(ConsoleButtonStyle(isCurrent: isHere))
                                 .accessibilityAddTraits(isHere ? .isSelected : [])
                         }
@@ -90,9 +90,9 @@ private struct RecordingDetail: View {
     var recording: Recording
 
     var body: some View {
-        let rooms = Dictionary(uniqueKeysWithValues: model.saved.rooms.map { ($0.id, $0.name) })
+        let rooms = Dictionary(uniqueKeysWithValues: model.saved.places.map { ($0.id, $0.name) })
         let events = RecordingAnalysis.events(in: recording, directory: model.directory)
-        let visits = RecordingAnalysis.visits(in: recording, events: events).filter { rooms[$0.roomID] != nil }
+        let visits = RecordingAnalysis.visits(in: recording, events: events).filter { rooms[$0.spotID] != nil }
         let delays = recording.points.compactMap(\.gateway.ms)
         let weakest = recording.points.compactMap { $0.sample?.rssi }.min()
         let duration = Duration.seconds(recording.duration)
@@ -105,7 +105,7 @@ private struct RecordingDetail: View {
             ])
             Rule()
             PanelHeader(title: "Signal", help: MeasureHelp.signalChart)
-            SignalChart(points: recording.points, events: events, visits: visits.map { .init(room: rooms[$0.roomID] ?? "", start: $0.start, end: $0.end) }, directory: model.directory).frame(height: 280).padding(16)
+            SignalChart(points: recording.points, events: events, visits: visits.map { .init(room: rooms[$0.spotID] ?? "", start: $0.start, end: $0.end) }, directory: model.directory).frame(height: 280).padding(16)
         }
         if !visits.isEmpty {
             Panel {
@@ -113,7 +113,7 @@ private struct RecordingDetail: View {
                 ForEach(visits) { visit in
                     if visit.id != visits.first?.id { Rule() }
                     // The last visit of a running walk may still get its scan.
-                    PanelRow { VisitRow(name: rooms[visit.roomID] ?? "", visit: visit, isOngoing: model.recording?.id == recording.id && visit.id == visits.last?.id) }
+                    PanelRow { VisitRow(name: rooms[visit.spotID] ?? "", visit: visit, isOngoing: model.recording?.id == recording.id && visit.id == visits.last?.id) }
                 }
             }
         }
@@ -132,7 +132,7 @@ private struct RecordingDetail: View {
                                 .anchorPreference(key: SpineKey.self, value: .bounds) { $0 }
                             Text(describe(event)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                             Spacer()
-                            if let room = model.saved.rooms.first(where: { $0.id == event.roomID }) { Text(room.name).foregroundStyle(.muted) }
+                            if let place = model.saved.places.first(where: { $0.id == event.spotID }) { Text(place.name).foregroundStyle(.muted) }
                         }
                         .padding(.vertical, 6)
                     }
@@ -209,7 +209,7 @@ private struct WalkStatus: View {
             case .done: Notice(text: "Scan done. Move on when you're ready.", symbol: "checkmark.circle.fill", tint: .good)
             case .failed: Notice(text: "The scan didn't work. Move on, or come back later to try again.", symbol: "exclamationmark.triangle.fill", tint: .person)
             }
-            if model.walkScan != nil, let visit = RecordingAnalysis.visits(in: recording, events: events).last, visit.roomID == model.walkRoom {
+            if model.walkScan != nil, let visit = RecordingAnalysis.visits(in: recording, events: events).last, visit.spotID == model.walkSpot {
                 SwitchList(visit: visit)
             }
         }

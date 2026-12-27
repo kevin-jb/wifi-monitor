@@ -94,14 +94,14 @@ public struct Issue: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    /// Every room it was ever seen in.
-    public var roomIDs: Set<UUID> { Set(checks.flatMap { $0.finding?.roomIDs ?? [] }) }
+    /// Every spot it was ever seen at.
+    public var spotIDs: Set<UUID> { Set(checks.flatMap { $0.finding?.spotIDs ?? [] }) }
 
-    /// Findings are kept as text, so a room's new name has to be written into them.
-    public mutating func renameRoom(_ room: UUID, from old: String, to new: String) {
+    /// Use `follow` for a change of rooms, which knows what else is named after them.
+    mutating func renamePlace(_ spot: UUID, from old: String, to new: String) {
         let word = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: old) + "(?![\\p{L}\\p{N}])"
         for index in checks.indices {
-            guard var finding = checks[index].finding, finding.roomIDs.contains(room) else { continue }
+            guard var finding = checks[index].finding, finding.spotIDs.contains(spot) else { continue }
             if finding.title.hasPrefix(old + ": ") { finding.title = new + finding.title.dropFirst(old.count) }
             // Rooms are listed after the last "in". Elsewhere it could be an access point of that name.
             if finding.topic.combinesRooms || finding.topic.comparesRooms,

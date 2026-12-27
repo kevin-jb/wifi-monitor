@@ -10,7 +10,7 @@ final class ComparisonTests: XCTestCase {
     /// `day` is counted from the change.
     private func measure(_ room: Room, day: Double, rssi: Int = -68, down: Double? = nil, lost: Int? = 0, reconnected: Bool = false, otherRoute: Bool = false) -> RoomMeasurement {
         let date = t0.addingTimeInterval(day * 86_400)
-        var m = RoomMeasurement(roomID: room.id, date: date, samples: [WifiSample(date: date, ssid: "Home", bssid: hall, rssi: rssi)],
+        var m = RoomMeasurement(spotID: room.id, date: date, samples: [WifiSample(date: date, ssid: "Home", bssid: hall, rssi: rssi)],
                                 gatewayPing: lost.map { PingResult(host: "h", sent: 50, received: 50 - $0, timesMs: Array(repeating: 4, count: 50 - $0)) },
                                 speed: down.map { SpeedResult(downMbps: $0, upMbps: 20) }, otherRouteActive: otherRoute)
         m.afterReconnect = reconnected
@@ -23,7 +23,7 @@ final class ComparisonTests: XCTestCase {
     func testPicksTheClosestBeforeAndTheLatestAfter() {
         let old = measure(room, day: -1), new = measure(room, day: 3)
         let found = compare([new, measure(kitchen, day: 1), measure(room, day: 1), measure(kitchen, day: -2), old, measure(room, day: -4), measure(room, day: 0)])
-        XCTAssertEqual(found.map(\.room.name), ["Office", "Kitchen"])
+        XCTAssertEqual(found.map(\.place.name), ["Office", "Kitchen"])
         XCTAssertEqual(found.first?.before.measurement, old)
         XCTAssertEqual(found.first?.after.measurement, new)
         XCTAssertEqual(compare([measure(room, day: -1), measure(kitchen, day: 1)]), [])
@@ -57,7 +57,7 @@ final class ComparisonTests: XCTestCase {
 
     func testSpeedIsJudgedAgainstTheBestOfAllCompared() throws {
         let found = compare([measure(room, day: -1, down: 100), measure(room, day: 1, down: 100), measure(kitchen, day: -1, down: 100), measure(kitchen, day: 1, down: 400)])
-        XCTAssertEqual(found.first?.before.score, RoomSummary(room: room, measurement: measure(room, day: -1, down: 100), bestDownMbps: 400)?.score)
+        XCTAssertEqual(found.first?.before.score, RoomSummary(place: room.places[0], measurement: measure(room, day: -1, down: 100), bestDownMbps: 400)?.score)
         XCTAssertEqual(found.map(\.verdict), [.same, .better])
     }
 
@@ -228,8 +228,8 @@ final class ReportTests: XCTestCase {
 
     func testFreeTextCannotBreakTheMarkdown() throws {
         let nasty = "A|B\\|C\r\nD\n# E"
-        let m = RoomMeasurement(roomID: UUID(), date: t0, samples: [WifiSample(date: t0, bssid: hall, rssi: -50)])
-        let room = try XCTUnwrap(RoomSummary(room: Room(name: nasty), measurement: m, bestDownMbps: nil))
+        let m = RoomMeasurement(spotID: UUID(), date: t0, samples: [WifiSample(date: t0, bssid: hall, rssi: -50)])
+        let room = try XCTUnwrap(RoomSummary(place: Room(name: nasty).places[0], measurement: m, bestDownMbps: nil))
         let points = (0..<3).map { point(Double($0), rssi: -80) } + (3..<6).map { point(Double($0), bssid: office) }
         let text = Report.markdown(rooms: [room], issues: [issue(nasty, .fixed, fixes: [.init(date: t0, note: "One | two\n\n## Three\n- four")])],
                                    recordings: [watch(points)], directory: APDirectory(learned: [hall: nasty]), date: t0)

@@ -33,18 +33,25 @@ public enum DemoData {
             HeardNetwork(ssid: ssid, bssid: hallway5, rssi: hall, channel: 44, band: .ghz5, widthMHz: 80),
             HeardNetwork(ssid: ssid, bssid: office5, rssi: office, channel: 157, band: .ghz5, widthMHz: 80),
         ] }
-        let specs: [(name: String, bssid: String, rssi: Int, rate: Double, down: Double, up: Double, rtt: Double, wobble: Double, lost: Int, own: [HeardNetwork])] = [
-            ("Living room", hallway5, -48, 1201, 480, 42, 3.1, 1.2, 0, own(-48, -78)),
-            ("Kitchen", hallway5, -61, 864, 410, 41, 3.8, 2.0, 0, own(-61, -80)),
-            ("Office", hallway5, -73, 306, 118, 30, 9.5, 8.0, 1, own(-73, -46)),
-            ("Bedroom", hallway2, -64, 144, 52, 21, 8.2, 6.5, 0, own(-68, -84)),
-            ("Garage", hallway2, -81, 26, 6.4, 1.8, 28, 24, 5, own(-89, -90)),
+        let specs: [(name: String, spot: String, bssid: String, rssi: Int, rate: Double, down: Double, up: Double, rtt: Double, wobble: Double, lost: Int, own: [HeardNetwork])] = [
+            ("Living room", "", hallway5, -48, 1201, 480, 42, 3.1, 1.2, 0, own(-48, -78)),
+            ("Kitchen", "Table", hallway5, -61, 864, 410, 41, 3.8, 2.0, 0, own(-61, -80)),
+            ("Kitchen", "Balcony door", hallway5, -74, 288, 196, 29, 5.6, 3.5, 0, own(-74, -85)),
+            ("Office", "", hallway5, -73, 306, 118, 30, 9.5, 8.0, 1, own(-73, -46)),
+            ("Bedroom", "", hallway2, -64, 144, 52, 21, 8.2, 6.5, 0, own(-68, -84)),
+            ("Garage", "", hallway2, -81, 26, 6.4, 1.8, 28, 24, 5, own(-89, -90)),
         ]
         var data = SavedData()
         for (index, s) in specs.enumerated() {
-            let room = Room(name: s.name)
-            data.rooms.append(room)
-            for (age, shift) in [(3.0, s.name == "Kitchen" ? -11 : -3), (0.0, 0)] {
+            if data.rooms.last?.name != s.name {
+                var room = Room(name: s.name)
+                room.spots[0].name = s.spot
+                data.rooms.append(room)
+            } else {
+                data.rooms[data.rooms.count - 1].spots.append(Spot(name: s.spot))
+            }
+            let spot = data.rooms.last!.spots.last!
+            for (age, shift) in [(3.0, s.spot == "Table" ? -11 : -3), (0.0, 0)] {
                 // The living room had a problem that has been fixed since.
                 let lost = age > 0 && index == 0 ? 4 : s.lost
                 let date = now.addingTimeInterval(-age * 86_400 - Double(600 - index * 90))
@@ -55,7 +62,7 @@ public enum DemoData {
                 }
                 let times = (0..<(50 - lost)).map { s.rtt + ($0 % 2 == 0 ? 0 : s.wobble) }
                 data.measurements.append(RoomMeasurement(
-                    roomID: room.id, date: date, samples: samples,
+                    spotID: spot.id, date: date, samples: samples,
                     gatewayPing: PingResult(host: "192.168.1.1", sent: 50, received: 50 - lost, timesMs: times),
                     internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50 - lost, timesMs: times.map { $0 + 11 }),
                     speed: SpeedResult(downMbps: s.down, upMbps: s.up, responsivenessRPM: 720, idleLatencyMs: s.rtt + 11),
@@ -79,12 +86,12 @@ public enum DemoData {
                                    txRateMbps: 600, channel: onOffice ? 157 : 44, band: .ghz5, widthMHz: 80, phyMode: "Wi-Fi 6"),
                 gateway: lost ? .lost : .reply(ms: 4 + Double(i % 4)),
                 internet: lost ? .lost : .reply(ms: 16 + Double(i % 5)),
-                roomID: rooms.isEmpty ? nil : rooms[min(i / 30, rooms.count - 1)].id))
+                spotID: rooms.isEmpty ? nil : rooms[min(i / 30, rooms.count - 1)].id))
         }
         if rooms.count >= 3 {
             recording.scans = [(28, -61, -78), (58, -76, -58), (88, -80, -55)].enumerated().map { index, scan in
                 let point = recording.points[scan.0]
-                return RoomScan(date: point.date, roomID: rooms[index].id, link: point.sample!, heard: [
+                return RoomScan(date: point.date, spotID: rooms[index].id, link: point.sample!, heard: [
                     HeardNetwork(ssid: ssid, bssid: hallway5, rssi: scan.1, channel: 44, band: .ghz5, widthMHz: 80),
                     HeardNetwork(ssid: ssid, bssid: office5, rssi: scan.2, channel: 157, band: .ghz5, widthMHz: 80),
                 ])

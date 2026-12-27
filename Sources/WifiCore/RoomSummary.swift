@@ -11,9 +11,9 @@ public enum Grade: String, Codable, Sendable {
     public static func signal(_ rssi: Int) -> Grade { rssi >= goodSignal ? .good : rssi >= fairSignal ? .fair : .poor }
 }
 
-/// One room's measurement reduced to the numbers people compare.
+/// One spot's measurement reduced to the numbers people compare.
 public struct RoomSummary: Identifiable, Equatable, Sendable {
-    public var room: Room
+    public var place: Place
     public var measurement: RoomMeasurement
     public var rssi: Int
     public var noise: Int?
@@ -21,11 +21,11 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
     public var link: WifiSample
     public var score: Int
 
-    public var id: UUID { room.id }
+    public var id: UUID { place.id }
     public var grade: Grade { Grade(score: score) }
     public var snr: Int? { noise.map { rssi - $0 } }
 
-    /// The link with the room's typical signal in place of a single reading.
+    /// The link with the typical signal in place of a single reading.
     var typicalLink: WifiSample {
         var link = link
         link.rssi = rssi
@@ -33,10 +33,10 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
     }
 
     /// Nil if the measurement has no Wi-Fi readings.
-    public init?(room: Room, measurement: RoomMeasurement, bestDownMbps: Double?) {
+    public init?(place: Place, measurement: RoomMeasurement, bestDownMbps: Double?) {
         let samples = measurement.samples
         guard let rssi = Stats.median(samples.map(\.rssi)) else { return nil }
-        self.room = room
+        self.place = place
         self.measurement = measurement
         self.rssi = rssi
         noise = Stats.median(samples.compactMap(\.noise))
@@ -47,14 +47,14 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
         score = Self.score(rssi: rssi, ping: measurement.gatewayPing, down: measurement.speed?.downMbps, bestDown: bestDownMbps)
     }
 
-    /// The newest usable measurement of each room, in room order. Tests are skipped.
+    /// The newest usable measurement of each spot, in the order of rooms. Tests are skipped.
     public static func latest(rooms: [Room], measurements: [RoomMeasurement], tests: Set<String> = []) -> [RoomSummary] {
-        let newest = rooms.compactMap { room -> (Room, RoomMeasurement)? in
-            measurements.filter { $0.roomID == room.id && !$0.samples.isEmpty && !tests.contains($0.id.uuidString) }
-                .max { $0.date < $1.date }.map { (room, $0) }
+        let newest = rooms.flatMap(\.places).compactMap { place -> (Place, RoomMeasurement)? in
+            measurements.filter { $0.spotID == place.id && !$0.samples.isEmpty && !tests.contains($0.id.uuidString) }
+                .max { $0.date < $1.date }.map { (place, $0) }
         }
         let best = newest.compactMap { $0.1.speed?.downMbps }.max()
-        return newest.compactMap { RoomSummary(room: $0.0, measurement: $0.1, bestDownMbps: best) }
+        return newest.compactMap { RoomSummary(place: $0.0, measurement: $0.1, bestDownMbps: best) }
     }
 
     static func score(rssi: Int, ping: PingResult?, down: Double?, bestDown: Double?) -> Int {

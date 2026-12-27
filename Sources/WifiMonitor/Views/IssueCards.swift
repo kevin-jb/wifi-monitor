@@ -100,9 +100,9 @@ struct FixedIssueCard: View {
         let real = model.saved.measurements.filter { !$0.samples.isEmpty && !model.isTest($0.id.uuidString) }
         // The same ones that `RoomComparison` leaves out.
         let usable = real.filter { $0.afterReconnect != true }
-        let before = Set(usable.filter { $0.date < date }.map(\.roomID))
-        let missing = rooms.filter { room in before.contains(room.id) && !compared.contains { $0.id == room.id } }
-        let tooSoon = missing.contains { room in real.contains { $0.roomID == room.id && $0.date > date } }
+        let before = Set(usable.filter { $0.date < date }.map(\.spotID))
+        let missing = model.saved.places.filter { room in before.contains(room.id) && !compared.contains { $0.id == room.id } }
+        let tooSoon = missing.contains { room in real.contains { $0.spotID == room.id && $0.date > date } }
         if !compared.isEmpty {
             ComparisonTable(rooms: compared)
             Rule()
@@ -173,7 +173,7 @@ private struct ComparisonTable: View {
                 let layout = isWide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 layout {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(room.room.name).font(.strong)
+                        Text(room.place.name).font(.strong)
                         HStack(spacing: 5) {
                             Image(systemName: room.verdict.symbol).foregroundStyle(room.verdict.color).accessibilityHidden(true)
                             Text(room.verdict.label)

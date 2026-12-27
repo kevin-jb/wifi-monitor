@@ -43,7 +43,7 @@ public enum Report {
                 "|---|---|---|---|---|---|---|---|---|"] + rooms.map { room in
             let m = room.measurement
             return row([
-                room.room.name, "\(room.score) (\(room.grade.rawValue))", "\(room.rssi) dBm",
+                room.place.name, "\(room.score) (\(room.grade.rawValue))", "\(room.rssi) dBm",
                 room.link.bssid.map(names.accessPoint) ?? "–", room.link.band?.rawValue ?? "–",
                 text(m.gatewayPing?.medianMs, "ms"), text(m.gatewayPing?.lossPercent, "%"),
                 text(m.speed?.downMbps, "Mbps"), text(m.speed?.upMbps, "Mbps"),
