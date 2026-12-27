@@ -115,6 +115,21 @@ public struct Store: Sendable {
         try? FileManager.default.removeItem(at: packageFile(number, "ids.json"))
     }
 
+    // MARK: Scans
+
+    private var scansFolder: URL { folder.appendingPathComponent("scans") }
+    private func scanFile(_ id: UUID) -> URL { scansFolder.appendingPathComponent("\(id.uuidString).json") }
+
+    public func save(_ scan: HomeScan) throws { try write(scan, to: scanFile(scan.id)) }
+
+    /// Newest first. Unreadable ones are left on disk and skipped.
+    public func loadScans() -> [HomeScan] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: scansFolder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(HomeScan.self, from: Data(contentsOf: $0)) }.sorted { $0.started > $1.started }
+    }
+
+    public func delete(scan id: UUID) throws { try FileManager.default.removeItem(at: scanFile(id)) }
+
     // MARK: Recordings
 
     /// Newest first. Unreadable recordings are left on disk and skipped.
