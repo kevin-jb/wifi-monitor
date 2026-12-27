@@ -17,7 +17,8 @@ public enum AgentInstructions {
        against the measurements, and say when you disagree.
     4. Look for one cause behind several problems before you list separate fixes.
     5. Respect "limits". Don't suggest cable, drilling or spending that the owner has ruled out.
-    6. The results describe one Mac. Phones and smart home devices often hear Wi-Fi less well.
+    6. The measurements describe one Mac. Phones and smart home devices often hear Wi-Fi less
+       well. "other_devices" says how strongly access points hear them, not the reverse.
     7. Compare the dates. Measurements can be from different days.
     8. A room can have several spots. If only one of them is bad, say so and don't treat the whole
        room as bad.

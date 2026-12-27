@@ -50,9 +50,13 @@ public struct ScanPackage: Codable, Equatable, Sendable {
     public var measurements: [Measurement]
     public var accessPoints: [AccessPoint]
     public var unifi: Known<[UniFiReading]>
+    public var networks: Known<[WifiNetwork]>
+    public var otherDevices: Known<[OtherDevice]>
     public var walk: Known<Walk>
     public var drops: Known<Drops>
     public var findings: Known<[Finding]>
+    /// By kind of finding, what the app's rule for it is, with its threshold.
+    public var rules: Known<[String: String]>
     public var history: [Fix]
     public var gaps: [Gap]
 
@@ -176,7 +180,6 @@ public struct ScanPackage: Codable, Equatable, Sendable {
         public var band: String
         public var channel: Int
         public var signalDbm: Int
-        public var inUse: Bool
     }
 
     /// How many access points of other people were heard on one channel.
@@ -216,6 +219,31 @@ public struct ScanPackage: Codable, Equatable, Sendable {
         public var airtimePercent: Known<Double>
         public var retriesPercent: Known<Double>
         public var devices: Known<Int>
+        /// "off" or a limit, below which the access point sends a device away.
+        public var minimumRssi: Known<String>
+    }
+
+    /// Settings of one of your Wi-Fi networks.
+    public struct WifiNetwork: Codable, Equatable, Sendable {
+        public var id: String
+        public var isOn: Known<Bool>
+        public var usedByThisMac: Known<Bool>
+        public var forSmartHome: Known<Bool>
+        public var bands: Known<[String]>
+        public var security: Known<String>
+        public var fastRoaming: Known<Bool>
+        public var bssTransition: Known<Bool>
+        public var bandSteering: Known<Bool>
+    }
+
+    /// Another device on Wi-Fi, by type only.
+    public struct OtherDevice: Codable, Equatable, Sendable {
+        public var id: String
+        public var type: Known<String>
+        public var accessPoint: Known<String>
+        public var band: Known<String>
+        /// How strongly the access point hears it.
+        public var signalDbm: Known<Int>
     }
 
     /// How strongly the access point hears this Mac, which is often weaker than the reverse.
@@ -300,8 +328,6 @@ public struct ScanPackage: Codable, Equatable, Sendable {
         public var checks: Int
         public var cameBack: Bool
         public var lastSeen: String
-        /// The rule behind it, with its threshold.
-        public var rule: String
     }
 
     public struct Fix: Codable, Equatable, Sendable {
@@ -356,8 +382,9 @@ public struct ScanPackage: Codable, Equatable, Sendable {
 
 extension ScanPackage {
     init(package: String, madeAt: String, contains: [String], scan: Scan, home: Home, limits: Limits, problems: [Problem], rooms: [Room],
-         measurements: [Measurement], accessPoints: [AccessPoint], unifi: Known<[UniFiReading]>, walk: Known<Walk>, drops: Known<Drops>,
-         findings: Known<[Finding]>, history: [Fix], gaps: [Gap]) {
+         measurements: [Measurement], accessPoints: [AccessPoint], unifi: Known<[UniFiReading]>, networks: Known<[WifiNetwork]>, otherDevices: Known<[OtherDevice]>,
+         walk: Known<Walk>, drops: Known<Drops>,
+         findings: Known<[Finding]>, rules: Known<[String: String]>, history: [Fix], gaps: [Gap]) {
         self.package = package
         self.madeAt = madeAt
         self.contains = contains
@@ -369,9 +396,12 @@ extension ScanPackage {
         self.measurements = measurements
         self.accessPoints = accessPoints
         self.unifi = unifi
+        self.networks = networks
+        self.otherDevices = otherDevices
         self.walk = walk
         self.drops = drops
         self.findings = findings
+        self.rules = rules
         self.history = history
         self.gaps = gaps
     }

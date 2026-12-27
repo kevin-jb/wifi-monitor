@@ -109,10 +109,12 @@ final class AdviceTests: XCTestCase {
         XCTAssertEqual(values["Router ping"], "delay typical 4.8 ms, delay worst 5.8 ms, delay spread 2 ms, jitter 2 ms, lost 0%, sent 50")
         XCTAssertEqual(values["On Ethernet or VPN"], "no")
         XCTAssertEqual(values["Measured at"], "2026-06-20 23:51:30")
-        XCTAssertEqual(values["Heard"], "access point Hallway, band 5 GHz, channel 44, in use yes, signal -61 dBm\naccess point Office, band 5 GHz, channel 157, in use no, signal -80 dBm\nband 2.4 GHz, channel 6, count 5, strongest -66 dBm")
+        XCTAssertEqual(values["Heard"], "access point Hallway, band 5 GHz, channel 44, signal -61 dBm\naccess point Office, band 5 GHz, channel 157, signal -80 dBm\nband 2.4 GHz, channel 6, count 5, strongest -66 dBm")
         XCTAssertEqual(values["Not known"], "just joined Wi-Fi, name lookups")
         XCTAssertNil(values["Not tested"])
         XCTAssertEqual(lookup.details("m-99").count, 0)
+        XCTAssertTrue(lookup.details("finding-1").contains { $0.title == "Rule" && $0.value.hasSuffix(".") })
+        XCTAssertTrue(lookup.details("unifi-1").contains { $0.value.contains("minimum RSSI off") }, "\(lookup.details("unifi-1"))")
         for id in package.draft.ids.keys { XCTAssertFalse(lookup.details(id).isEmpty, id) }
     }
 

@@ -526,7 +526,8 @@ final class AppModel {
         var errorDescription: String? { "The API key couldn't be saved to or read from your Mac's keychain. Paste it again, and choose Allow if macOS asks." }
     }
 
-    func refreshConsole() async {
+    /// `full` also reads Wi-Fi settings and other devices, which only a scan needs.
+    func refreshConsole(full: Bool = false) async {
         guard !isDemo, console != .off else { return }
         let defaults = UserDefaults.standard
         let route = consoleRoute
@@ -553,7 +554,7 @@ final class AppModel {
                 client = UniFiClient(cloudConsole: defaults.string(forKey: "cloudConsoleID") ?? "", apiKey: key, transport: transport)
                 if keyCanWrite == nil { keyCanWrite = await UniFiClient.cloudKeyCanWrite(apiKey: key, transport: transport) }
             }
-            var new = try await client.snapshot(localIP: localIP)
+            var new = try await client.snapshot(localIP: localIP, full: full)
             if route == .cloud { new.forgetThisMac(unlessOn: await WifiReader.sample()?.bssid) }
             // Disconnected while waiting, or cancelled, which leaves the answer incomplete.
             guard console != .off, !Task.isCancelled else { return }

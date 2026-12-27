@@ -13,6 +13,7 @@ public struct PackageLookup {
     private let records: PackageRecords
     private let rooms: [Room]
     private let issues: [IssueState]
+    private let rules: [String: String]
 
     /// Reading `records` takes a moment, so pass them if you have them.
     public init(_ package: SavedPackage, records: PackageRecords? = nil, rooms: [Room], issues: [IssueState]) {
@@ -20,6 +21,7 @@ public struct PackageLookup {
         self.records = records ?? PackageRecords(json: package.draft.json)
         self.rooms = rooms
         self.issues = issues
+        rules = package.draft.package.rules.value ?? [:]
     }
 
     /// Nil if the package has no such record, so the AI made the ID up or mistyped it.
@@ -34,6 +36,8 @@ public struct PackageLookup {
             let name = text(record["name"])
             // A neutral name stands in for the real one, unless that's only an address.
             return name?.hasPrefix("Access point ") == true && saved?.contains(":") == false ? saved : name
+        case "network-": return saved?.isEmpty == false ? saved : "Wi-Fi network"
+        case "device-": return text(record["type"]) ?? "Another device"
         case "walk-": return "Walk Test"
         case "drops-": return "Drop Monitor recording"
         case "unifi-": return "UniFi reading"
@@ -82,6 +86,7 @@ public struct PackageLookup {
             let (name, unit) = Self.label(key)
             if value == .string("unknown") { unknown.append(name) } else if let text = describe(value, unit: unit) { details.append(.init(title: Self.sentence(name), value: text)) }
         }
+        if id.hasPrefix("finding-"), let rule = record["kind"]?.string.flatMap({ rules[$0] }) { details.append(.init(title: "Rule", value: rule)) }
         if !unknown.isEmpty { details.append(.init(title: "Not known", value: unknown.joined(separator: ", "))) }
         return details
     }
@@ -124,7 +129,7 @@ public struct PackageLookup {
     // MARK: Names of fields
 
     /// What you look for first. The rest follows in alphabetical order.
-    private static let order = ["room", "spot", "name", "text", "kind", "measured_at", "started_at", "read_at", "score", "access_point", "band", "channel", "in_use", "signal_dbm", "typical", "worst", "spread"]
+    private static let order = ["room", "spot", "name", "text", "kind", "measured_at", "started_at", "read_at", "score", "access_point", "band", "channel", "signal_dbm", "typical", "worst", "spread"]
 
     private func sorted(_ fields: [String: JSONValue]) -> [(key: String, value: JSONValue)] {
         func rank(_ key: String) -> Int { Self.order.firstIndex(of: key) ?? Self.order.count }
@@ -132,7 +137,7 @@ public struct PackageLookup {
     }
 
     private static let units = ["dbm": "dBm", "db": "dB", "mbps": "Mbps", "mhz": "MHz", "ms": "ms", "percent": "%", "rpm": "round trips per minute", "m2": "m²"]
-    private static let words = ["ethernet": "Ethernet", "vpn": "VPN", "wifi": "Wi-Fi", "unifi": "UniFi"]
+    private static let words = ["ethernet": "Ethernet", "vpn": "VPN", "wifi": "Wi-Fi", "unifi": "UniFi", "mac": "Mac", "bss": "BSS", "rssi": "RSSI"]
 
     /// `signal_dbm` is "signal", in dBm.
     private static func label(_ key: String) -> (name: String, unit: String) {

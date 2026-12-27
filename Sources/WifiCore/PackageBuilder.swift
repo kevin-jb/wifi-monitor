@@ -63,11 +63,20 @@ public struct SavedPackage: Equatable, Identifiable, Sendable {
 
 public struct PackageBuilder {
     static let fixLimit = 10
+    /// Far more would hardly help, and a busy home has a hundred.
+    static let deviceLimit = 30
+
+    /// Each once, because a busy home can have the same kind of finding in every room.
+    static func rules(_ findings: [ScanPackage.Finding]) -> [String: String] {
+        Dictionary(findings.compactMap { finding in Finding.Topic(rawValue: finding.kind).map { (finding.kind, $0.rule) } }) { first, _ in first }
+    }
 
     private let input: PackageInput
     private let tests: Set<String>
     private let names: ShareNames
     private let typed: TypedText
+    /// Those this Mac was on.
+    private let usedNetworks: Set<String>
     private let formatter: DateFormatter
     private var ids: [String: String] = [:]
     /// The other way round.
@@ -105,7 +114,9 @@ public struct PackageBuilder {
             // Last, because a room's name matters most if two are alike.
             for (index, room) in input.data.rooms.enumerated() { hidden[room.name] = Self.hiddenName(room: index) }
         }
-        typed = TypedText(names: names, ownNetworks: around.ownNetworks, otherNetworks: around.otherNetworks,
+        usedNetworks = around.ownNetworks
+        let ownNetworks = usedNetworks.union(input.unifi.flatMap { $0.networks ?? [] }.map(\.name))
+        typed = TypedText(names: names, ownNetworks: ownNetworks, otherNetworks: around.otherNetworks.subtracting(ownNetworks),
                           keep: Set(places.flatMap { [$0.roomName, $0.spotName] } + input.directory.accessPoints.map(\.name)), hidden: hidden)
         formatter = Self.formatter(input.timeZone)
     }
@@ -137,7 +148,13 @@ public struct PackageBuilder {
         let unifi = input.unifi.isEmpty ? Known<[ScanPackage.UniFiReading]>.unknown : .known(input.unifi.map { reading($0) })
         if input.unifi.isEmpty { gap("UniFi readings", "UniFi isn't connected") }
         else if let scan = input.scan, scan.unifiAtStart == nil || scan.unifiAtEnd == nil { gap("UniFi reading at the \(scan.unifiAtStart == nil ? "start" : "end")", "UniFi didn't answer") }
-        if let last = input.unifi.last, !last.hasExtendedStats { gap("airtime, power, and cable or mesh", "UniFi didn't offer them") }
+        let refused = input.unifi.reduce(into: [UniFiSnapshot.Refusal]()) { all, snapshot in
+            for refusal in snapshot.refused ?? [] where !all.contains(where: { $0.what == refusal.what }) { all.append(refusal) }
+        }
+        for refusal in refused { gap(refusal.what.missing, "UniFi didn't send this (\(message(refusal.reason)))") }
+        if let last = input.unifi.last, !last.hasExtendedStats, !refused.contains(where: { $0.what == .power }) { gap(UniFiSnapshot.Refusal.What.power.missing, "UniFi didn't offer them") }
+        let networks = Known(input.unifi.first { $0.networks != nil }.map { self.networks($0.networks!) }), devices = Known(input.unifi.first { $0.devices != nil }.map { self.devices($0) })
+        if networks == .unknown, devices == .unknown, !input.unifi.isEmpty, !refused.contains(where: { $0.what == .networks || $0.what == .signals }) { gap("Wi-Fi settings and other devices", "only read when a guided scan starts") }
 
         let hasChecks = !measurements.isEmpty || walk != nil || watch != nil || !input.unifi.isEmpty
         let findings = hasChecks ? Known.known(self.findings()) : .unknown, history = self.history()
@@ -146,7 +163,7 @@ public struct PackageBuilder {
         let home = self.home(), limits = self.limits()
         let contains: [(String, Bool)] = [
             ("home", home != Self.nothingSaid.home), ("limits", limits != Self.nothingSaid.limits), ("problems", !problems.isEmpty), ("measurements", !measurements.isEmpty), ("speed tests", measurements.contains { $0.speed != .unknown }),
-            ("access points heard", measurements.contains { $0.heard != .unknown }), ("UniFi readings", unifi != .unknown),
+            ("access points heard", measurements.contains { $0.heard != .unknown }), ("UniFi readings", unifi != .unknown), ("Wi-Fi settings", networks != .unknown), ("other devices", devices != .unknown),
             ("Walk Test", walk != nil), ("Drop Monitor recording", watch != nil), ("findings", findings.value?.isEmpty == false), ("earlier fixes", !history.isEmpty),
         ]
         return ScanPackage(
@@ -155,7 +172,7 @@ public struct PackageBuilder {
                 .init(kind: scan.kind.rawValue, startedAt: .known(time(scan.started)), finishedAt: Known(scan.finished.map(time)), warnings: .known(scan.warnings.map(\.rawValue).sorted()))
             } ?? .init(kind: "separate", startedAt: Known(dates.min().map(time)), finishedAt: Known(dates.max().map(time)), warnings: .unknown),
             home: home, limits: limits, problems: problems, rooms: rooms, measurements: measurements,
-            accessPoints: accessPointList(), unifi: unifi, walk: walked, drops: dropped, findings: findings, history: history, gaps: gaps)
+            accessPoints: accessPointList(), unifi: unifi, networks: networks, otherDevices: devices, walk: walked, drops: dropped, findings: findings, rules: Known(findings.value.map(Self.rules)), history: history, gaps: gaps)
     }
 
     // MARK: What you typed
@@ -291,7 +308,7 @@ public struct PackageBuilder {
     private mutating func heard(_ heard: [HeardNetwork], _ link: WifiSample, at date: Date) -> Known<ScanPackage.Heard> {
         guard heard.contains(where: { $0.bssid != nil }) else { return .unknown }
         let own = AccessPointScan(date: date, heard: heard, link: link).radios(directory: input.directory).map { radio in
-            ScanPackage.HeardAccessPoint(accessPoint: accessPoint(radio.bssid), band: radio.band.rawValue, channel: radio.channel, signalDbm: radio.rssi, inUse: radio.isInUse)
+            ScanPackage.HeardAccessPoint(accessPoint: accessPoint(radio.bssid), band: radio.band.rawValue, channel: radio.channel, signalDbm: radio.rssi)
         }
         struct Channel: Hashable { var band: Band; var number: Int }
         let others = Dictionary(grouping: Diagnosis.neighbours(of: link, heard: heard, directory: input.directory)) { Channel(band: $0.band, number: $0.channel) }
@@ -342,13 +359,38 @@ public struct PackageBuilder {
             for radio in ap.radios {
                 let setting = radio.powerMode.flatMap { ["low", "medium", "high", "auto", "custom", "disabled"].contains($0) ? $0 : nil }
                 radios.append(.init(accessPoint: short, band: radio.band.rawValue, channel: Known(radio.channel), widthMhz: Known(radio.widthMHz), powerDbm: Known(radio.txPowerDBm), powerSetting: Known(setting),
-                                    airtimePercent: Self.tenth(radio.utilizationPercent), retriesPercent: Self.tenth(radio.retriesPercent), devices: Known(radio.clientCount)))
+                                    airtimePercent: Self.tenth(radio.utilizationPercent), retriesPercent: Self.tenth(radio.retriesPercent), devices: Known(radio.clientCount),
+                                    minimumRssi: Known(radio.minimumRSSI.map { if case .dBm(let limit) = $0 { "\(limit) dBm" } else { "off" } })))
             }
         }
         radios.sort { ($0.accessPoint.count, $0.accessPoint, $0.band) < ($1.accessPoint.count, $1.accessPoint, $1.band) }
         let mine = snapshot.accessPoints.first { $0.id == snapshot.thisMacAccessPointID }.map { accessPoint($0) }
         let mac = mine != nil || snapshot.thisMacSignalAtAP != nil ? ScanPackage.ThisMac(accessPoint: Known(mine), signalDbm: Known(snapshot.thisMacSignalAtAP)) : nil
         return .init(id: id, readAt: time(snapshot.date), radios: radios, thisMac: Known(mac))
+    }
+
+    private mutating func networks(_ networks: [UniFiSnapshot.Network]) -> [ScanPackage.WifiNetwork] {
+        networks.enumerated().map { index, network in
+            .init(id: assign("network-\(index + 1)", network.name, key: "network \(index)"), isOn: Known(network.isOn), usedByThisMac: usedNetworks.isEmpty ? .unknown : .known(usedNetworks.contains(network.name)),
+                  forSmartHome: Known(network.isForSmartHome), bands: Known(network.bands?.map(\.rawValue)), security: Known(network.security),
+                  fastRoaming: Known(network.fastRoaming), bssTransition: Known(network.bssTransition), bandSteering: Known(network.bandSteering))
+        }
+    }
+
+    /// The weakest first, because those are the ones with problems.
+    private mutating func devices(_ snapshot: UniFiSnapshot) -> [ScanPackage.OtherDevice] {
+        var devices: [ScanPackage.OtherDevice] = (snapshot.devices ?? []).map { device in
+            let ap = snapshot.accessPoints.first { $0.id == device.accessPointID }.map { accessPoint($0) }
+            return .init(id: "", type: Known(device.type.map(message)), accessPoint: Known(ap), band: Known(device.band?.rawValue), signalDbm: Known(device.signalDBm))
+        }
+        func order(_ d: ScanPackage.OtherDevice) -> (Int, String, String, String) { (d.signalDbm.value ?? 0, d.type.value ?? "", d.accessPoint.value ?? "", d.band.value ?? "") }
+        devices.sort { order($0) < order($1) }
+        if devices.count > Self.deviceLimit {
+            gap(Diagnosis.count(devices.count - Self.deviceLimit, "other device", "other devices"), "only the \(Self.deviceLimit) with the weakest signal are included")
+            devices.removeLast(devices.count - Self.deviceLimit)
+        }
+        for index in devices.indices { devices[index].id = assign("device-\(index + 1)", "", key: "device \(index)") }
+        return devices
     }
 
     // MARK: Recordings
@@ -438,7 +480,7 @@ public struct PackageBuilder {
             }
             let finding = state.finding
             list.append(.init(id: assign("finding-\(list.count + 1)", issue.id), kind: finding.topic.rawValue, severity: finding.severity.name, about: about(finding), band: finding.band?.rawValue ?? "any",
-                              evidence: evidence, seen: state.seen, checks: state.total, cameBack: state.cameBack, lastSeen: time(state.lastSeen), rule: finding.topic.rule))
+                              evidence: evidence, seen: state.seen, checks: state.total, cameBack: state.cameBack, lastSeen: time(state.lastSeen)))
         }
         return list
     }
@@ -503,6 +545,21 @@ extension Finding.Severity {
         case .info: "info"
         case .warning: "warning"
         case .critical: "critical"
+        }
+    }
+}
+
+private extension UniFiSnapshot.Refusal.What {
+    /// For the list of gaps.
+    var missing: String {
+        switch self {
+        case .channels: "channels and widths of access points"
+        case .retries: "how much data access points repeat"
+        case .thisMac: "which access point this Mac uses, according to UniFi"
+        case .power: "airtime, power, and cable or mesh"
+        case .networks: "Wi-Fi settings"
+        case .signals: "other devices, and how well access points hear this Mac"
+        case .types: "types of other devices"
         }
     }
 }
