@@ -136,6 +136,46 @@ public enum DemoData {
         return scan
     }
 
+    /// What an AI could answer to the demo house's first package. One of the fixes comes
+    /// without the warning it should have, so that the app adds its own.
+    public static func analysis(now: Date = Date()) -> Analysis {
+        Analysis(text: """
+        **package-1**
+
+        The Hallway access point does nearly all the work. It's loud on 2.4 GHz, so your Mac stays on it in the office and the bedroom although a better option is close by. The garage simply has no coverage.
+
+        ```json
+        {
+          "package": "package-1",
+          "summary": "The Hallway access point is so loud on 2.4 GHz that your Mac holds on to it in the office and the bedroom. The garage is a separate problem: nothing reaches it.",
+          "causes": [
+            {"text": "In the office your Mac stays on Hallway although Office is much stronger there. That explains the video calls that freeze.", "evidence": ["m-5", "finding-3", "walk-1"], "confidence": "high"},
+            {"text": "Hallway's 2.4 GHz radio is on High, which draws your Mac to the slow band in the bedroom.", "evidence": ["m-6", "unifi-1"], "confidence": "medium"},
+            {"text": "No access point is close enough to the garage.", "evidence": ["m-7"], "confidence": "high"}
+          ],
+          "fixes": [
+            {"title": "Lower Hallway's 2.4 GHz power", "change": "In UniFi, set the transmit power of Hallway's 2.4 GHz radio from High to Low.", "setting": "power", "access_point": "ap-1", "places": ["spot-3a", "spot-4a"],
+             "why": "Your Mac then notices sooner that another access point or band is better.", "evidence": ["finding-16", "m-6", "unifi-1"], "confidence": "high", "effort": "minutes", "cost": "free",
+             "check": "Measure the bedroom again. It should be on 5 GHz.", "risk": "Wi-Fi is interrupted for a few seconds.", "undo": "Set the power back to High."},
+            {"title": "Make your Mac leave Hallway sooner", "change": "Turn on Minimum RSSI for Hallway's 5 GHz radio, at -75 dBm.", "setting": "minimum_rssi", "access_point": "ap-1", "places": ["spot-3a"],
+             "why": "Office is much stronger there, but your Mac doesn't switch by itself.", "evidence": ["m-5", "finding-3", "walk-1"], "confidence": "medium", "effort": "minutes", "cost": "free",
+             "check": "Do the Walk Test again and watch for the switch on the way into the office.", "risk": "", "undo": ""},
+            {"title": "Give the Office access point a cable", "change": "Run a network cable to the Office access point, or use a pair of adapters for the TV cable.", "setting": "placement", "access_point": "ap-2", "places": ["room-3"],
+             "why": "It's connected by mesh, which halves its speed. You said that a new cable is possible.", "evidence": ["finding-15", "unifi-1"], "confidence": "medium", "effort": "day", "cost": "20 to 150 euros",
+             "check": "Run a speed test in the office before and after.", "risk": "", "undo": ""},
+            {"title": "Add an access point near the garage", "change": "Mount one on the ground floor, on the wall that's closest to the garage.", "setting": "hardware", "access_point": "", "places": ["room-5"],
+             "why": "The signal is too weak for any setting to help.", "evidence": ["m-7", "finding-2"], "confidence": "high", "effort": "day", "cost": "100 to 180 euros",
+             "check": "Measure the garage. -65 dBm or better is enough.", "risk": "", "undo": ""}
+          ],
+          "tests": [
+            {"test": "drops", "place": "", "why": "To see whether the freezes also happen when your Mac stays in one place."},
+            {"test": "room", "place": "spot-2b", "why": "The balcony door may improve once the power is lower."}
+          ]
+        }
+        ```
+        """, source: .claude, date: now)
+    }
+
     /// Packages for finding out whether an AI gives good advice. What it should say is known,
     /// because the house is made up.
     public static func packages(now: Date = Date()) throws -> [(name: String, draft: PackageDraft)] {

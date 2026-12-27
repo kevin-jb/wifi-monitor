@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WifiCore
 
-/// What you tell an AI about your home, and the packages you give it.
+/// What you tell an AI about your home, the packages you give it, and what it answered.
 @MainActor @Observable
 final class AnalysisModel {
     /// A package while you look at it.
@@ -23,6 +23,11 @@ final class AnalysisModel {
     /// Newest first.
     private(set) var packages: [SavedPackage] = []
 
+    /// What AIs answered, newest first.
+    private(set) var analyses: [Analysis] = []
+    /// One that has the page to itself.
+    var opened: Analysis.ID?
+
     /// Why the answers can't be saved.
     private(set) var problem: String?
     private var file = HomeFile()
@@ -30,6 +35,8 @@ final class AnalysisModel {
     @ObservationIgnored private let app: AppModel
     /// One message is enough while you type.
     @ObservationIgnored private var saveFailed = false
+    /// By package.
+    @ObservationIgnored private var records: [Int: PackageRecords] = [:]
 
     var profile: HomeProfile {
         get { file.profile }
@@ -48,6 +55,10 @@ final class AnalysisModel {
         self.app = app
         if app.isDemo {
             file.profile = DemoData.home(app.saved.rooms)
+            if let draft = try? PackageBuilder.build(input(number: 1, date: Date(), scan: nil)) {
+                packages = [SavedPackage(number: 1, draft: draft)]
+                analyses = [DemoData.analysis()]
+            }
             return
         }
         do { file = try app.store.loadHome() } catch {
@@ -55,9 +66,10 @@ final class AnalysisModel {
         }
         roomsChanged()
         Task {
-            let loaded = await Task.detached { [store = app.store] in store.loadPackages() }.value
+            let (loaded, replies) = await Task.detached { [store = app.store] in (store.loadPackages(), store.loadAnalyses()) }.value
             // One made in the meantime may already be on disk too.
             packages += loaded.filter { package in !packages.contains { $0.number == package.number } }
+            analyses += replies.filter { analysis in !analyses.contains { $0.id == analysis.id } }
         }
     }
 
@@ -100,10 +112,13 @@ final class AnalysisModel {
     /// The one before the package you're looking at.
     var previous: SavedPackage? { packages.first { $0.number < review?.number ?? 0 } }
 
+    private func input(number: Int, date: Date, scan: HomeScan?) -> PackageInput {
+        PackageInput(data: app.saved, recordings: app.recordings, unifi: app.snapshot.map { [$0] } ?? [], directory: app.directory, home: file.profile,
+                     hidesNames: file.hidesNames, scan: scan, number: number, date: date)
+    }
+
     private func build(number: Int, date: Date, scan: HomeScan?) {
-        let input = PackageInput(data: app.saved, recordings: app.recordings, unifi: app.snapshot.map { [$0] } ?? [], directory: app.directory, home: file.profile,
-                                 hidesNames: file.hidesNames, scan: scan, number: number, date: date)
-        do { show(try PackageBuilder.build(input), number: number, date: date, scan: scan, isKept: false) } catch {
+        do { show(try PackageBuilder.build(input(number: number, date: date, scan: scan)), number: number, date: date, scan: scan, isKept: false) } catch {
             app.errorMessage = "The package couldn't be made: \(error.localizedDescription)"
         }
     }
@@ -133,6 +148,89 @@ final class AnalysisModel {
             return
         }
         packages.removeAll { $0.number == package.number }
+        records[package.number] = nil
+    }
+
+    // MARK: Replies
+
+    func advice(_ status: IssueState.Status) -> [Advice] { analyses.advice(status) }
+
+    /// Nil if the package isn't on this Mac, or the reply doesn't say which one it is.
+    func lookup(for analysis: Analysis) -> PackageLookup? {
+        guard let package = package(of: analysis) else { return nil }
+        let known = records[package.number] ?? PackageRecords(json: package.draft.json)
+        records[package.number] = known
+        return PackageLookup(package, records: known, rooms: app.saved.rooms, issues: app.issues)
+    }
+
+    private func package(of analysis: Analysis) -> SavedPackage? { packages.first { $0.number == analysis.package } }
+
+    /// Saves a reply and shows it.
+    func add(_ analysis: Analysis) {
+        guard save(analysis) else { return }
+        analyses.insert(analysis, at: 0)
+        opened = analysis.id
+    }
+
+    func setPackage(_ number: Int?, of analysis: Analysis) { change(analysis.id) { $0.package = number } }
+
+    func delete(_ analysis: Analysis) {
+        do { if !app.isDemo { try app.store.delete(analysis: analysis.id) } } catch {
+            app.errorMessage = "The reply couldn't be deleted: \(error.localizedDescription)"
+            return
+        }
+        analyses.removeAll { $0.id == analysis.id }
+        if opened == analysis.id { opened = nil }
+    }
+
+    // MARK: What became of a fix
+
+    /// The app's own suggestions that would be marked together with it.
+    func openIssues(citedBy advice: Advice) -> [IssueState] {
+        let cited = package(of: advice.analysis)?.issues(citedBy: advice.fix.advice) ?? []
+        return app.issues.filter { $0.status == .open && cited.contains($0.id) }
+    }
+
+    func markFixed(_ advice: Advice, note: String) {
+        let date = Date(), note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let marked = app.markFixed(openIssues(citedBy: advice).map(\.id), note: note, date: date)
+        set(.fixed(date, note: note, issues: marked), for: advice)
+    }
+
+    func dismiss(_ advice: Advice) { set(.dismissed, for: advice) }
+
+    /// Opens it again, and what was marked as fixed together with it.
+    func reopen(_ advice: Advice) {
+        if case .fixed(let date, _, let issues) = advice.fix.state { app.takeBack(issues, date: date) }
+        set(.open, for: advice)
+    }
+
+    /// For one of the app's own suggestions, which an AI's fix may have marked.
+    func reopen(_ issue: IssueState) {
+        let together = advice(.fixed).first { advice in
+            if case .fixed(let date, _, let issues) = advice.fix.state { issues.contains(issue.id) && issue.fixes.last?.date == date } else { false }
+        }
+        if let together { reopen(together) } else { app.reopen(issue.id) }
+    }
+
+    private func set(_ state: Analysis.Fix.State, for advice: Advice) {
+        change(advice.analysis.id) { analysis in
+            if let index = analysis.fixes.firstIndex(where: { $0.id == advice.fix.id }) { analysis.fixes[index].state = state }
+        }
+    }
+
+    private func change(_ id: Analysis.ID, _ change: (inout Analysis) -> Void) {
+        guard let index = analyses.firstIndex(where: { $0.id == id }) else { return }
+        change(&analyses[index])
+        _ = save(analyses[index])
+    }
+
+    private func save(_ analysis: Analysis) -> Bool {
+        do { if !app.isDemo { try app.store.save(analysis) } } catch {
+            app.errorMessage = "The reply couldn't be saved: \(error.localizedDescription)"
+            return false
+        }
+        return true
     }
 
     private func change(_ change: (inout HomeFile) -> Void) {

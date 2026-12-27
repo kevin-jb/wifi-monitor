@@ -11,12 +11,15 @@ struct AnalysisView: View {
         PageBody {
             if let review = analysis.review {
                 PackageReview(review: review)
+            } else if let opened = analysis.analyses.first(where: { $0.id == analysis.opened }) {
+                ReplyView(item: opened)
             } else if scan.isOpen {
                 ScanView()
             } else {
                 if let problem = analysis.problem { Notice(text: problem, symbol: "exclamationmark.triangle", tint: .bad).textSelection(.enabled) }
                 ScanPanel()
                 PackageList()
+                if !analysis.packages.isEmpty || !analysis.analyses.isEmpty { ReplyList() }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("What an AI can't measure").pageTitle()
                     Text("Fill in what you know and leave the rest. It's saved as you type and stays on this Mac until you share a package.")
@@ -26,11 +29,12 @@ struct AnalysisView: View {
                 HomeForm()
             }
         }
-        // "-review YES" and "-scan YES" on the command line open these directly, for screenshots.
+        // "-review YES", "-scan YES" and "-reply YES" on the command line open these directly, for screenshots.
         .onAppear {
             guard model.isDemo else { return }
             if analysis.review == nil, UserDefaults.standard.bool(forKey: "review") { analysis.startReview() }
             if UserDefaults.standard.bool(forKey: "scan") { scan.isOpen = true }
+            if UserDefaults.standard.bool(forKey: "reply") { analysis.opened = analysis.analyses.first?.id }
         }
     }
 }
