@@ -74,6 +74,15 @@ final class AgentReplyTests: XCTestCase {
         XCTAssertEqual(reply.tests, [.init(test: .drops, place: nil, why: "evenings"), .init(test: nil, place: "room-1", why: "ask your provider")])
     }
 
+    func testEveryIDOfAPackageCanBeCited() throws {
+        let draft = try PackageBuilder.build(DemoData.input(now: Date(timeIntervalSince1970: 1_782_000_000)))
+        XCTAssertNotNil(draft.package.walk.value?.problems.first)
+        let ids = draft.ids.keys.sorted() + ["walk-problem-1", "visit-2"]
+        let cited = "see " + ids.joined(separator: ", ") + " (in the package)."
+        XCTAssertEqual(try read(#"{"fixes": [{"title": "All", "evidence": ["\#(cited)"]}]}"#).fixes[0].evidence, ids)
+        XCTAssertEqual(PackageRecords(json: draft.json).unknown(in: ids), [])
+    }
+
     func testTheLastListCounts() throws {
         XCTAssertEqual(try read("""
         First try: {"package": "package-1", "fixes": [{"title": "Old"}]}

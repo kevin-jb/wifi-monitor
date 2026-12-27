@@ -231,7 +231,7 @@ private struct Fields {
         return AgentReply.unique(items.prefix(50).flatMap { item -> [String] in
             let text = Self.text(item).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             var ids: [String] = [], rest = text[...]
-            while let range = rest.range(of: "\\b[a-z]+-[0-9]+[a-z]*\\b", options: .regularExpression) {
+            while let range = rest.range(of: "(?<![a-z0-9-])[a-z]+(-[a-z]+)*-[0-9]+[a-z]*(?![a-z0-9-])", options: .regularExpression) {
                 ids.append(String(rest[range]))
                 rest = rest[range.upperBound...]
             }
