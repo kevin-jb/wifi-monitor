@@ -91,7 +91,7 @@ Results describe your Mac. Phones and smart home devices usually have weaker rad
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP addresses and neighbours' network names.
+Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A".
 
 ## Development
 

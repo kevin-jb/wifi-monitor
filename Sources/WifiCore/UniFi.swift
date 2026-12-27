@@ -35,6 +35,10 @@ public struct AccessPoint: Codable, Equatable, Identifiable, Sendable {
     public var bssids: [String]
     public var wirelessUplink: Bool?
 
+    /// Added to a name that another access point has too. It's part of the address, so
+    /// `ShareNames` takes it out of anything that leaves this Mac.
+    var nameEnd: String { " (\((mac ?? id).suffix(5)))" }
+
     public init(id: String, name: String, model: String? = nil, mac: String? = nil, online: Bool = true,
                 firmwareUpdatable: Bool = false, radios: [Radio] = [], bssids: [String] = [], wirelessUplink: Bool? = nil) {
         self.id = id
@@ -205,7 +209,7 @@ public struct UniFiClient: Sendable {
         // Names tell access points apart, but UniFi names new ones after their model.
         let sameName = Dictionary(grouping: accessPoints, by: \.name)
         for (index, ap) in accessPoints.enumerated() where sameName[ap.name]!.count > 1 {
-            accessPoints[index].name += " (\((ap.mac ?? ap.id).suffix(5)))"
+            accessPoints[index].name += ap.nameEnd
         }
 
         var snapshot = UniFiSnapshot(date: now, siteName: site["name"].string ?? "UniFi", accessPoints: accessPoints)
@@ -351,11 +355,14 @@ public struct APDirectory: Equatable, Sendable {
 
     private var byBSSID: [String: String] = [:]
     private var bases: [Base] = []
+    /// Those UniFi lists, or listed last.
+    public let accessPoints: [AccessPoint]
 
     /// `learned` holds BSSIDs seen while UniFi reported which access point this Mac was on.
     /// `known` stands in for the snapshot while there is none.
     public init(snapshot: UniFiSnapshot? = nil, known: [AccessPoint] = [], learned: [String: String] = [:]) {
         let accessPoints = snapshot?.accessPoints ?? (known.isEmpty ? nil : known)
+        self.accessPoints = accessPoints ?? []
         bases = (accessPoints ?? []).compactMap { ap in ap.mac.flatMap(Self.octets).map { Base(octets: $0, name: ap.name) } }
         // A learned name that UniFi no longer lists is from before a rename.
         let current = accessPoints.map { Set($0.map(\.name)) }
@@ -393,6 +400,8 @@ public struct APDirectory: Equatable, Sendable {
     /// A name for display, falling back to the end of the BSSID.
     public func label(_ bssid: String?) -> String {
         guard let bssid else { return "Unknown access point" }
-        return name(bssid) ?? "AP …\(bssid.suffix(8))"
+        return name(bssid) ?? Self.unnamedLabel(bssid)
     }
+
+    static func unnamedLabel(_ bssid: String) -> String { "AP …\(bssid.suffix(8))" }
 }
