@@ -3,7 +3,13 @@ import Observation
 import WifiCore
 
 /// How the app reaches the UniFi console.
-enum ConsoleRoute: String { case cloud, local }
+enum ConsoleRoute: String {
+    case cloud, local
+
+    static var savedAddress: String { UserDefaults.standard.string(forKey: "consoleAddress") ?? "" }
+    /// An address without a route was saved before the cloud was an option.
+    static var saved: ConsoleRoute { UserDefaults.standard.string(forKey: "consoleRoute").flatMap(ConsoleRoute.init) ?? (savedAddress.isEmpty ? .cloud : .local) }
+}
 
 @MainActor @Observable
 final class AppModel {
@@ -69,11 +75,8 @@ final class AppModel {
     @ObservationIgnored private var measureTask: Task<Void, Never>?
     @ObservationIgnored private var recordTask: Task<Void, Never>?
 
-    var consoleAddress: String { UserDefaults.standard.string(forKey: "consoleAddress") ?? "" }
-    /// An address without a route was saved before the cloud was an option.
-    var consoleRoute: ConsoleRoute {
-        UserDefaults.standard.string(forKey: "consoleRoute").flatMap(ConsoleRoute.init) ?? (consoleAddress.isEmpty ? .cloud : .local)
-    }
+    var consoleAddress: String { ConsoleRoute.savedAddress }
+    var consoleRoute: ConsoleRoute { .saved }
 
     init(demo: Bool) {
         isDemo = demo

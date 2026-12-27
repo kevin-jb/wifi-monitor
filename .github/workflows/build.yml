@@ -41,6 +41,15 @@ jobs:
         run: |
           /sbin/ping -n -b lo0 -c 3 -i 0.2 -W 1000 127.0.0.1
           /usr/bin/networkQuality -c -I "$(route -n get default | awk '/interface:/ {print $2}')"
+      - name: Check UniFi without a key
+        # It has to say what's missing and quit, instead of opening the app.
+        run: |
+          "build/WiFi Monitor.app/Contents/MacOS/WifiMonitor" --check-unifi 2>message &
+          pid=$!
+          sleep 10
+          if kill $pid 2>/dev/null; then echo "It didn't quit" && exit 1; fi
+          cat message
+          grep "Connect UniFi in the app first" message
       - name: Open every page and take screenshots
         run: |
           mkdir shots

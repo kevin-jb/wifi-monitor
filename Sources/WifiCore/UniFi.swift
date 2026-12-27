@@ -309,6 +309,59 @@ public struct UniFiClient: Sendable {
         }
     }
 
+    // MARK: The check
+
+    /// Which fields this key can read, for deciding what the app can use. It names fields and
+    /// their types, so that no password, name or address can be in it.
+    public func check() async throws -> String {
+        let sites = try await list("sites")
+        guard let site = sites.first(where: { $0["internalReference"].string == "default" }) ?? sites.first, let id = site["id"].string else { throw UniFiError.noSites }
+        let safeSite = (site["internalReference"].string ?? "default").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
+        var lines: [String] = []
+
+        /// Several addresses of one kind share an outline.
+        func add(_ title: String, _ shown: String, _ paths: [String]) async -> [JSONValue] {
+            var outline = FieldOutline(), refused: Set<String> = [], answers: [JSONValue] = []
+            for path in paths {
+                do {
+                    let answer = try await request(path)
+                    outline.add(answer)
+                    answers.append(answer)
+                } catch { refused.insert(Self.refusal(error)) }
+            }
+            lines += ["", "\(title), \(shown)"]
+            if paths.isEmpty { lines.append("  Not asked, because there's nothing to ask for") }
+            lines += refused.sorted().map { "  Refused: " + $0 } + outline.lines.map { "  " + $0 }
+            return answers
+        }
+        let official = "proxy/network/integration/v1/sites/\(id)/", older = "proxy/network/api/s/\(safeSite)/", limit = 20
+        func ids(_ answers: [JSONValue]) -> [String] { answers.flatMap { $0["data"].array }.compactMap { $0["id"].string }.prefix(limit).map { $0 } }
+
+        let devices = ids(await add("Devices", "sites/…/devices", [official + "devices"]))
+        _ = await add("Details of each device", "devices/…", devices.map { official + "devices/" + $0 })
+        _ = await add("Readings of each device", "devices/…/statistics/latest", devices.map { official + "devices/\($0)/statistics/latest" })
+        _ = await add("Connected devices", "sites/…/clients", [official + "clients"])
+        let networks = ids(await add("Wi-Fi networks", "sites/…/wifi/broadcasts", [official + "wifi/broadcasts"]))
+        _ = await add("Settings of each Wi-Fi network", "wifi/broadcasts/…", networks.map { official + "wifi/broadcasts/" + $0 })
+        _ = await add("Older device list", "stat/device", [older + "stat/device"])
+        _ = await add("Older list of connected devices", "stat/sta", [older + "stat/sta"])
+        _ = await add("Older Wi-Fi settings", "rest/wlanconf", [older + "rest/wlanconf"])
+        return lines.dropFirst().joined(separator: "\n")
+    }
+
+    /// Only the kind of error, because others can name an address.
+    private static func refusal(_ error: Error) -> String {
+        switch error as? UniFiError {
+        case .http(let code): "error \(code)"
+        case .unauthorized, .cloudUnauthorized, .cloudForbidden: "error 401 or 403"
+        case .notFound: "error 404"
+        case .cloudBusy: "too many requests"
+        case .cloudCannotReachConsole: "the console can't be reached"
+        case .unexpectedResponse: "the answer isn't JSON"
+        default: "no answer"
+        }
+    }
+
     // MARK: Requests
 
     private func get(_ path: String, query: String? = nil) async throws -> JSONValue {
