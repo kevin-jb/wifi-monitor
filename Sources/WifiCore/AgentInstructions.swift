@@ -4,8 +4,11 @@ import Foundation
 /// whichever way the package gets there. After a change here, check the advice again with
 /// the packages that `swift run DemoPackages` writes.
 public enum AgentInstructions {
+    /// Tells a package from a reply.
+    static let firstLine = "You are a Wi-Fi engineer. This package holds measurements from one home."
+
     public static let text = """
-    You are a Wi-Fi engineer. This package holds measurements from one home. Find the causes and
+    \(firstLine) Find the causes and
     tell the owner what to change, in the order worth trying.
 
     1. Use only this data. If something is "unknown", say so and don't assume a value.
@@ -32,5 +35,25 @@ public enum AgentInstructions {
       RSSI, Fast Roaming, the security type, and turning off a band or a network. Changing a
       channel, width or power also interrupts Wi-Fi briefly, so mention that.
     - Tests that would help: which test, in which room or spot, and why.
+
+    End with the same content once more as one JSON code block, so that the owner can paste your
+    whole reply into the app. Use exactly these names:
+
+    {
+      "package": "package-N",
+      "summary": "…",
+      "causes": [{"text": "…", "evidence": [IDs], "confidence": high | medium | low}],
+      "fixes": [{"title": "a few words", "change": "what to change, and to what",
+                 "setting": minimum_rssi | fast_roaming | security | band_steering | band_off | power |
+                            channel | width | placement | hardware | provider | other,
+                 "access_point": ID or "", "places": [IDs of rooms or spots], "why": "…",
+                 "evidence": [IDs], "confidence": high | medium | low, "effort": minutes | hour | day,
+                 "cost": "…", "check": "how to see that it worked", "risk": "…", "undo": "…"}],
+      "tests": [{"test": room | speed | walk | drops | unifi, "place": ID or "", "why": "…"}]
+    }
+
+    Put words such as high in quotes. "room" is a measurement in one spot, "speed" the same with a
+    speed test, "walk" a Walk Test through the home, "drops" a Drop Monitor recording, and "unifi" a
+    new UniFi reading.
     """
 }
