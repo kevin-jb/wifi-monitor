@@ -17,7 +17,8 @@ jobs:
   # A first answer in about a minute. The Mac machines can take much longer to start.
   core:
     runs-on: ubuntu-latest
-    container: swift:6.1
+    # The same Swift as on macOS 27, which accepts less than earlier versions.
+    container: swift:6.4
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
