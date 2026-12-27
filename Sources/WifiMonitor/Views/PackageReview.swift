@@ -170,7 +170,7 @@ private struct PlainTable: View {
 }
 
 /// Shows a text of any length at once, which `Text` can't.
-private struct LongText: NSViewRepresentable {
+struct LongText: NSViewRepresentable {
     var text: String
 
     func makeNSView(context: Context) -> NSScrollView {

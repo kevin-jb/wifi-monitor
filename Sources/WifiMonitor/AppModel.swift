@@ -184,6 +184,19 @@ final class AppModel {
         update(id) { $0.fixes.append(.init(date: Date(), note: note.trimmingCharacters(in: .whitespacesAndNewlines))) }
     }
 
+    /// The same for several at once, but only for those that are still open. Says which.
+    func markFixed(_ ids: [Issue.ID], note: String, date: Date) -> [Issue.ID] {
+        let marked = saved.issues.markFixed(ids, note: note, date: date, tests: saved.tests)
+        if !marked.isEmpty { save() }
+        return marked
+    }
+
+    func takeBack(_ ids: [Issue.ID], date: Date) {
+        guard !ids.isEmpty else { return }
+        saved.issues.takeBack(ids, date: date)
+        save()
+    }
+
     /// Takes back the latest fix.
     func reopen(_ id: Issue.ID) { update(id) { _ = $0.fixes.popLast() } }
     func keepTracking(_ id: Issue.ID) { update(id) { $0.keptOpen = Date() } }

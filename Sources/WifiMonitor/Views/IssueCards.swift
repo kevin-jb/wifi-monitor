@@ -11,7 +11,7 @@ struct OpenIssueCard: View {
     private var canBeTest: Bool { issue.latest.kind != .unifi && !issue.goneAfterReconnect }
 
     var body: some View {
-        IssuePanel(issue: issue) {
+        IssuePanel(title: issue.finding.title) {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(issue.finding.evidence.withMinusSigns)
@@ -67,23 +67,33 @@ struct OpenIssueCard: View {
 
 /// A problem you fixed, with every room before and after.
 struct FixedIssueCard: View {
-    @Environment(AppModel.self) private var model
+    @Environment(AnalysisModel.self) private var analysis
     var issue: IssueState
 
     var body: some View {
-        IssuePanel(issue: issue) {
+        IssuePanel(title: issue.finding.title) {
             if let fix = issue.fixes.last {
-                HStack(alignment: .top, spacing: 32) {
-                    if !fix.note.isEmpty { fact("What you changed") { Text(fix.note).foregroundStyle(.person) }.frame(maxWidth: .infinity, alignment: .leading) }
-                    fact("Marked fixed on") { Stamp(fix.date.formatted(date: .abbreviated, time: .shortened)) }
-                    if fix.note.isEmpty { Spacer(minLength: 0) }
-                }
-                .padding(16)
+                FixNote(note: fix.note, date: fix.date)
                 Rule()
-                comparison(around: fix.date)
+                FixOutcome(date: fix.date)
             }
-            Button("Not Fixed After All") { model.reopen(issue.id) }.padding(.horizontal, 16).padding(.vertical, 10)
+            Button("Not Fixed After All") { analysis.reopen(issue) }.padding(.horizontal, 16).padding(.vertical, 10)
         }
+    }
+}
+
+/// What you changed, and when.
+struct FixNote: View {
+    var note: String
+    var date: Date
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 32) {
+            if !note.isEmpty { fact("What you changed") { Text(note).foregroundStyle(.person) }.frame(maxWidth: .infinity, alignment: .leading) }
+            fact("Marked fixed on") { Stamp(date.formatted(date: .abbreviated, time: .shortened)) }
+            if note.isEmpty { Spacer(minLength: 0) }
+        }
+        .padding(16)
     }
 
     private func fact(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -93,8 +103,14 @@ struct FixedIssueCard: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
 
-    @ViewBuilder private func comparison(around date: Date) -> some View {
+/// Every room before and after a fix.
+struct FixOutcome: View {
+    @Environment(AppModel.self) private var model
+    var date: Date
+
+    @ViewBuilder var body: some View {
         let rooms = model.saved.rooms
         let compared = RoomComparison.around(date, rooms: rooms, measurements: model.saved.measurements, tests: model.saved.tests)
         let real = model.saved.measurements.filter { !$0.samples.isEmpty && !model.isTest($0.id.uuidString) }
@@ -128,7 +144,7 @@ struct DismissedIssueCard: View {
     var issue: IssueState
 
     var body: some View {
-        IssuePanel(issue: issue) {
+        IssuePanel(title: issue.finding.title) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Last seen \(issue.lastSeen, format: .relative(presentation: .named))").foregroundStyle(.ink2)
                 Spacer()
@@ -139,19 +155,21 @@ struct DismissedIssueCard: View {
     }
 }
 
-private struct IssuePanel<Content: View>: View {
-    var issue: IssueState
+struct IssuePanel<Content: View>: View {
+    var title: String
+    /// Who it's from, if not from the app.
+    var source: String?
     @ViewBuilder var content: Content
 
     var body: some View {
         Panel {
-            PanelHeader(title: issue.finding.title)
+            PanelHeader(title: title) { if let source { Text(source).font(.label).foregroundStyle(.instrument) } }
             content
         }
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
         // Says which problem a button belongs to, since every card has the same ones.
-        .accessibilityElement(children: .contain).accessibilityLabel(issue.finding.title)
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 }
 
@@ -240,7 +258,9 @@ private extension RoomComparison.Verdict {
 /// Asks what you changed. Keeps the text itself, so a new measurement can't wipe it.
 struct FixSheet: View {
     @Environment(\.dismiss) private var dismiss
-    var issue: IssueState
+    var title: String
+    /// Suggestions that are marked at the same time.
+    var together: [String] = []
     var save: (String) -> Void
     @ViewState private var note = ""
 
@@ -248,11 +268,12 @@ struct FixSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("What did you change?").font(.heading)
-                Text(issue.finding.title).foregroundStyle(.ink2)
+                Text(title).foregroundStyle(.ink2)
             }
             TextField("What did you change?", text: $note, prompt: Text("Moved the access point, for example").foregroundStyle(.muted)).fieldWell()
             Text("You can leave this empty. Then measure the same rooms again to compare them with before.")
                 .lineSpacing(3).foregroundStyle(.ink2)
+            if !together.isEmpty { Notice(text: "This also marks as fixed: \(together.map { "“\($0)”" }.joined(separator: ", ")).") }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

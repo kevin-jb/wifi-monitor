@@ -3,9 +3,18 @@ import UniformTypeIdentifiers
 import WifiCore
 
 struct SuggestionsView: View {
+    /// What the sheet asks about.
+    private struct Fixing: Identifiable {
+        var id: String
+        var title: String
+        var together: [String] = []
+        var save: (String) -> Void
+    }
+
     @Environment(AppModel.self) private var model
+    @Environment(AnalysisModel.self) private var analysis
     @ViewState private var shown = IssueState.Status.open
-    @ViewState private var fixing: IssueState?
+    @ViewState private var fixing: Fixing?
     /// Written when you press Export, because it reads whole recordings.
     @ViewState private var report: TextFile?
     @ViewState private var exporting = false
@@ -17,7 +26,7 @@ struct SuggestionsView: View {
     private var nothingMeasured: Bool { model.summaries.isEmpty && latestRecordings.isEmpty }
 
     var body: some View {
-        let issues = model.issues.filter { $0.status == shown }
+        let issues = model.issues.filter { $0.status == shown }, advice = analysis.advice(shown)
         PageBody {
             HStack(alignment: .top, spacing: 40) {
                 Text("Suggestions stay here until you say what happened to them. This app never changes a setting: you decide what to try.")
@@ -31,20 +40,22 @@ struct SuggestionsView: View {
             }
             Segments(options: [(.open, title("Open", .open)), (.fixed, title("Fixed", .fixed)), (.dismissed, title("Dismissed", .dismissed))], selection: $shown)
                 .accessibilityElement(children: .contain).accessibilityLabel("Show")
-            if issues.isEmpty { empty } else {
+            if issues.isEmpty && advice.isEmpty { empty } else {
                 switch shown {
-                case .open: open(issues)
+                case .open: open(issues, advice)
                 case .fixed:
                     Text("If a fixed problem is seen again, its suggestion reopens by itself.").foregroundStyle(.ink2)
+                    ForEach(advice) { FixedAdviceCard(advice: $0) }
                     // Latest first, because that's the one you're waiting to see the effect of.
                     ForEach(issues.sorted { ($0.fixes.last?.date ?? .distantPast) > ($1.fixes.last?.date ?? .distantPast) }) { FixedIssueCard(issue: $0) }
                 case .dismissed:
                     Text("These stay hidden, even when they're seen again, until you restore them.").foregroundStyle(.ink2)
+                    ForEach(advice) { DismissedAdviceCard(advice: $0) }
                     ForEach(issues) { DismissedIssueCard(issue: $0) }
                 }
             }
         }
-        .sheet(item: $fixing) { issue in FixSheet(issue: issue) { model.markFixed(issue.id, note: $0) } }
+        .sheet(item: $fixing) { FixSheet(title: $0.title, together: $0.together, save: $0.save) }
         .fileExporter(isPresented: $exporting, document: report,
                       contentType: TextFile.markdown, defaultFilename: "Wi-Fi report") { result in
             if case .failure(let error) = result { model.errorMessage = error.localizedDescription }
@@ -52,16 +63,26 @@ struct SuggestionsView: View {
     }
 
     private func title(_ name: String, _ status: IssueState.Status) -> String {
-        "\(name) (\(model.issues.filter { $0.status == status }.count))"
+        "\(name) (\(model.issues.filter { $0.status == status }.count + analysis.advice(status).count))"
     }
 
-    @ViewBuilder private func open(_ issues: [IssueState]) -> some View {
+    @ViewBuilder private func open(_ issues: [IssueState], _ advice: [Advice]) -> some View {
         Text("Change one thing at a time, then measure the same rooms again to see whether it helped.").foregroundStyle(.ink2)
+        if !advice.isEmpty {
+            heading("From AI", symbol: "text.magnifyingglass", color: .instrument, count: advice.count)
+            ForEach(advice) { item in
+                OpenAdviceCard(advice: item) {
+                    fixing = Fixing(id: item.id.uuidString, title: item.fix.advice.title, together: analysis.openIssues(citedBy: item).map(\.finding.title)) { analysis.markFixed(item, note: $0) }
+                }
+            }
+        }
         ForEach([Finding.Severity.critical, .warning, .info], id: \.self) { severity in
             let group = issues.filter { $0.finding.severity == severity }
             if !group.isEmpty {
-                heading(severity, count: group.count)
-                ForEach(group) { issue in OpenIssueCard(issue: issue) { fixing = issue } }
+                heading(severity.label, symbol: severity.symbol, color: severity.color, count: group.count)
+                ForEach(group) { issue in
+                    OpenIssueCard(issue: issue) { fixing = Fixing(id: issue.id, title: issue.finding.title) { model.markFixed(issue.id, note: $0) } }
+                }
             }
         }
     }
@@ -81,10 +102,10 @@ struct SuggestionsView: View {
         }
     }
 
-    private func heading(_ severity: Finding.Severity, count: Int) -> some View {
+    private func heading(_ title: String, symbol: String, color: Color, count: Int) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: severity.symbol).foregroundStyle(severity.color)
-            Text(severity.label)
+            Image(systemName: symbol).foregroundStyle(color)
+            Text(title)
             Text("\(count)").foregroundStyle(.muted)
         }
         .font(.heading)

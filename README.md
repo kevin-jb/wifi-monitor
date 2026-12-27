@@ -75,13 +75,17 @@ The app's own suggestions follow fixed rules. An AI can look at everything toget
 3. Look through the package. You see each kind of data, a readable version and the exact text.
 4. Press **Copy for AI** and paste it into a new chat. If it's long, use **Export for AI** and attach the file. **Save JSON** gives you only the data.
 
-The instructions for the AI are inside the package, so you don't have to write any.
+5. Copy the AI's whole answer, open **AI Analysis** again and press **Paste a Reply…**. Its fixes appear in **Suggestions**, marked "From AI".
+
+The instructions for the AI are inside the package, so you don't have to write any. They also ask for the advice as a block of data at the end, which is what the app reads. Without it, the reply is kept as a note.
 
 - A **quick** scan measures every spot in about 20 seconds each. A **full** scan adds speed tests where you want them and a Walk Test.
 - You can pause a scan, skip or repeat a step, and quit the app. After 24 hours it can't be continued, but you can still finish it and use what it has.
 - If your connection drops, let Drop Monitor record for at least 30 minutes and attach the recording to the scan, also afterwards.
 - A package never changes. Once you copy, export or save it, it's kept under its number. After new measurements, review a new one.
-- An AI can be wrong. It's asked to name the measurements behind each piece of advice, so check those before you buy or drill anything.
+- An AI can be wrong. It's asked to name the measurements behind each piece of advice. Click one to see what the package says, and check it before you buy or drill anything. The app marks IDs that aren't in the package.
+- If you press **I Fixed It** on an AI's fix, the app's own suggestion for the same problem is marked too.
+- A new reply from the same AI replaces its open fixes. What you fixed or dismissed stays, and every reply stays on the AI Analysis page until you delete it.
 - To leave out the names of rooms, spots and access points, turn on **Replace the names** in the review. They become "Room 1", "spot A" and "Access point A".
 
 `swift run DemoPackages <folder>` writes packages of made-up homes, to see how good an AI's advice is without sharing yours.

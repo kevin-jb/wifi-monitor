@@ -15,7 +15,10 @@ public struct Analysis: Codable, Equatable, Identifiable, Sendable {
     }
 
     public struct Fix: Codable, Equatable, Identifiable, Sendable {
-        public enum State: Codable, Equatable, Sendable { case open, fixed(Date, note: String), dismissed }
+        public enum State: Codable, Equatable, Sendable { case open, dismissed
+            /// `issues` are the suggestions that were marked together with it.
+            case fixed(Date, note: String, issues: [Issue.ID])
+        }
 
         public var id = UUID()
         public var advice: AgentReply.Fix
