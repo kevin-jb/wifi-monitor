@@ -13,6 +13,9 @@ public struct SavedData: Codable, Equatable, Sendable {
     /// Measurements and recordings you marked as a test, by `CheckSource.id`.
     public var tests: Set<String> = []
 
+    /// Every spot of every room.
+    public var places: [Place] { rooms.flatMap(\.places) }
+
     public init(rooms: [Room] = [], measurements: [RoomMeasurement] = [], learnedAccessPoints: [String: String] = [:]) {
         self.rooms = rooms
         self.measurements = measurements
@@ -45,7 +48,19 @@ public struct Store: Sendable {
     /// Throws if a file exists but can't be read, so the caller doesn't overwrite it.
     public func load() throws -> SavedData {
         guard FileManager.default.fileExists(atPath: dataFile.path) else { return SavedData() }
-        return try JSONDecoder().decode(SavedData.self, from: Data(contentsOf: dataFile))
+        let json = try Data(contentsOf: dataFile), data = try JSONDecoder().decode(SavedData.self, from: json)
+        // Earlier versions would drop the spots, so whoever goes back needs the old file.
+        let copy = folder.appendingPathComponent("data-0.4.json")
+        if try JSONDecoder().decode(BeforeSpots.self, from: json).isOld, !FileManager.default.fileExists(atPath: copy.path) {
+            try json.write(to: copy, options: .atomic)
+        }
+        return data
+    }
+
+    private struct BeforeSpots: Decodable {
+        struct Room: Decodable { var spots: [Spot]? }
+        var rooms: [Room]
+        var isOld: Bool { rooms.contains { $0.spots == nil } }
     }
 
     public func save(_ data: SavedData) throws { try write(data, to: dataFile) }

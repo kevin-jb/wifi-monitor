@@ -10,7 +10,7 @@ final class AppModel {
     enum Stage: String {
         case signal = "Checking signal and delay", speed = "Testing internet speed", scan = "Scanning for access points"
     }
-    struct Measuring: Equatable { var room: Room; var stage: Stage }
+    struct Measuring: Equatable { var place: Place; var stage: Stage }
 
     enum Console: Equatable {
         case off, connecting, connected
@@ -48,7 +48,8 @@ final class AppModel {
     private(set) var isScanning = false
     private(set) var measuring: Measuring?
     private(set) var recording: Recording?
-    var walkRoom: UUID?
+    /// The spot you said you're at.
+    var walkSpot: UUID?
     private(set) var walkScan: WalkScan?
     var errorMessage: String?
 
@@ -214,37 +215,39 @@ final class AppModel {
     func rename(_ room: Room, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = saved.rooms.firstIndex(where: { $0.id == room.id }) else { return }
-        for issue in saved.issues.indices { saved.issues[issue].renameRoom(room.id, from: saved.rooms[index].name, to: name) }
+        let old = saved.rooms
         saved.rooms[index].name = name
+        saved.issues.follow(from: old, to: saved.rooms)
         save()
     }
 
     func delete(_ room: Room) {
-        if measuring?.room.id == room.id { cancelMeasuring() }
+        if measuring?.place.roomID == room.id { cancelMeasuring() }
+        let spots = Set(room.spots.map(\.id))
         saved.rooms.removeAll { $0.id == room.id }
-        saved.measurements.removeAll { $0.roomID == room.id }
+        saved.measurements.removeAll { spots.contains($0.spotID) }
         // Those about other rooms too stay.
-        let left = Set(saved.rooms.map(\.id))
-        saved.issues.removeAll { !$0.roomIDs.isEmpty && $0.roomIDs.isDisjoint(with: left) }
+        let left = Set(saved.places.map(\.id))
+        saved.issues.removeAll { !$0.spotIDs.isEmpty && $0.spotIDs.isDisjoint(with: left) }
         save()
     }
 
-    func measurements(of room: Room) -> [RoomMeasurement] {
-        saved.measurements.filter { $0.roomID == room.id }.sorted { $0.date < $1.date }
+    func measurements(of place: Place) -> [RoomMeasurement] {
+        saved.measurements.filter { $0.spotID == place.id }.sorted { $0.date < $1.date }
     }
 
     // MARK: Measuring
 
     var isBusy: Bool { measuring != nil || recording != nil || isScanning }
 
-    func measure(_ room: Room, speedTest: Bool) {
+    func measure(_ place: Place, speedTest: Bool) {
         guard !isBusy, !isDemo else { return }
-        measuring = Measuring(room: room, stage: .signal)
+        measuring = Measuring(place: place, stage: .signal)
         measureTask = Task {
             defer { measuring = nil }
             do {
-                let result = try await runMeasurement(room, speedTest: speedTest)
-                guard saved.rooms.contains(where: { $0.id == room.id }) else { return }
+                let result = try await runMeasurement(place, speedTest: speedTest)
+                guard saved.places.contains(where: { $0.id == place.id }) else { return }
                 saved.measurements.append(result)
                 save()
             } catch is CancellationError {
@@ -258,10 +261,10 @@ final class AppModel {
         var errorDescription: String? { "This Mac isn't connected to Wi-Fi. Connect to your network, then try again." }
     }
 
-    private func runMeasurement(_ room: Room, speedTest: Bool) async throws -> RoomMeasurement {
+    private func runMeasurement(_ place: Place, speedTest: Bool) async throws -> RoomMeasurement {
         guard let interface = WifiReader.interfaceName, await WifiReader.sample() != nil else { throw NotConnected() }
         let route = Route.current(interface: interface)
-        var result = RoomMeasurement(roomID: room.id, date: Date(), samples: [], otherRouteActive: route.otherRouteActive)
+        var result = RoomMeasurement(spotID: place.id, date: Date(), samples: [], otherRouteActive: route.otherRouteActive)
         result.afterReconnect = lastReconnect.map { Date().timeIntervalSince($0) < Self.reconnectWindow } ?? false
 
         async let gateway = pingIfKnown(route.gateway, interface)
@@ -341,7 +344,7 @@ final class AppModel {
         guard !isBusy else { return }
         if isDemo {
             // The office, where the demo's live readings end.
-            guard let link = live.last?.sample, let room = saved.rooms.dropFirst(2).first, let heard = measurements(of: room).last?.heard else { return }
+            guard let link = live.last?.sample, let office = saved.rooms.dropFirst(2).first?.places.first, let heard = measurements(of: office).last?.heard else { return }
             accessPointScan = AccessPointScan(date: Date(), heard: heard, link: link)
             return
         }
@@ -372,12 +375,12 @@ final class AppModel {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
         recordTask = Task {
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            var visit: (room: UUID, since: Date, scanned: Bool)?
+            var visit: (spot: UUID, since: Date, scanned: Bool)?
             var routerAnswered = false
             while !Task.isCancelled {
                 let began = Date()
-                let room = kind == .walk ? walkRoom : nil
-                if room != visit?.room { visit = room.map { ($0, began, false) } }
+                let spot = kind == .walk ? walkSpot : nil
+                if spot != visit?.spot { visit = spot.map { ($0, began, false) } }
                 // A scan takes the radio off its channel, so lost replies would mean nothing.
                 let isQuiet = isScanning
                 // Read each time, because the router can change when Wi-Fi reconnects.
@@ -386,7 +389,7 @@ final class AppModel {
                 async let internet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.internetHost, interface: interface)
                 async let secondInternet: Probe = isQuiet ? .notRun : NetworkTests.probe(NetworkTests.secondInternetHost, interface: interface)
                 async let names: Probe? = kind == .walk ? nil : isQuiet ? .notRun : NetworkTests.lookup(route, interface: interface)
-                var point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, roomID: room, secondInternet: secondInternet)
+                var point = await RecordingPoint(date: began, sample: WifiReader.sample(), gateway: router, internet: internet, spotID: spot, secondInternet: secondInternet)
                 if point.gateway.ms != nil { routerAnswered = true }
                 // On a walk, a router that has just gone silent explains it. Trying more would
                 // only slow down the readings around a switch of access points.
@@ -396,14 +399,14 @@ final class AppModel {
                 point.dns = await names
                 if Task.isCancelled { break }
                 recording?.points.append(point)
-                if let current = visit, current.room == walkRoom {
+                if let current = visit, current.spot == walkSpot {
                     let left = Self.walkScanDelay - Date().timeIntervalSince(current.since)
                     if !current.scanned {
                         if left > 0 {
                             walkScan = .waiting(seconds: Int(left.rounded(.up)))
                         } else if !isScanning {
                             visit?.scanned = true
-                            scanDuringWalk(in: current.room)
+                            scanDuringWalk(at: current.spot)
                         }
                     }
                 } else {
@@ -415,7 +418,7 @@ final class AppModel {
         }
     }
 
-    private func scanDuringWalk(in room: UUID) {
+    private func scanDuringWalk(at spot: UUID) {
         guard let id = recording?.id, var link = recording?.points.last?.sample else {
             walkScan = .failed
             return
@@ -429,11 +432,11 @@ final class AppModel {
         Task {
             defer { isScanning = false }
             let heard = (try? await WifiReader.scan()) ?? []
-            // If you've moved on, the result no longer describes the room.
-            guard recording?.id == id, walkRoom == room else { return }
+            // If you've moved on, the result no longer describes the spot.
+            guard recording?.id == id, walkSpot == spot else { return }
             // Read first: reading `recording` while assigning into it crashes.
             let earlier = recording?.scans ?? []
-            recording?.scans = earlier + [RoomScan(date: date, roomID: room, link: link, heard: heard)]
+            recording?.scans = earlier + [RoomScan(date: date, spotID: spot, link: link, heard: heard)]
             walkScan = heard.isEmpty ? .failed : .done
         }
     }
@@ -442,7 +445,7 @@ final class AppModel {
         recordTask?.cancel()
         guard let finished = recording else { return }
         recording = nil
-        walkRoom = nil
+        walkSpot = nil
         walkScan = nil
         guard finished.points.count > 1 else { return }
         persist(finished)

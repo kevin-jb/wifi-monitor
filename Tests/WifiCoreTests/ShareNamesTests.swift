@@ -42,7 +42,7 @@ final class ShareNamesTests: XCTestCase {
         assertNoAddress(text)
         XCTAssertTrue(text.contains("It was using Access point A at -73 dBm while Access point B was available at -46 dBm"))
         // Both bands of one access point have the same letter, in the table too.
-        XCTAssertTrue(text.contains("| Kitchen | 96 (Good) | -61 dBm | Access point A | 5 GHz |"))
+        XCTAssertTrue(text.contains("| Kitchen (Table) | 96 (Good) | -61 dBm | Access point A | 5 GHz |"))
         XCTAssertTrue(text.contains("| Bedroom | 75 (Fair) | -64 dBm | Access point A | 2.4 GHz |"))
     }
 

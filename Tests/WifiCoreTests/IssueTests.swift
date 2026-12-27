@@ -12,7 +12,7 @@ final class IssueTests: XCTestCase {
     private func measure(_ room: Room, day n: Double, onOffice: Bool = false, reconnected: Bool = false, scanned: Bool = true) -> RoomMeasurement {
         let sample = WifiSample(date: day(n), ssid: "Home", bssid: onOffice ? office : hall, rssi: onOffice ? -46 : -74, noise: -93,
                                 channel: onOffice ? 157 : 44, band: .ghz5, widthMHz: 40)
-        var m = RoomMeasurement(roomID: room.id, date: day(n), samples: [sample], heard: scanned ? [
+        var m = RoomMeasurement(spotID: room.id, date: day(n), samples: [sample], heard: scanned ? [
             HeardNetwork(ssid: "Home", bssid: hall, rssi: -74, channel: 44, band: .ghz5, widthMHz: 40),
             HeardNetwork(ssid: "Home", bssid: office, rssi: -46, channel: 157, band: .ghz5, widthMHz: 40),
         ] : [])
@@ -119,7 +119,7 @@ final class IssueTests: XCTestCase {
     /// Good signal, with the given speed test and pings.
     private func test(_ room: Room, day n: Double, down: Double? = nil, rpm: Double? = nil, lostOut: Int? = nil, lostLocal: Int = 0) -> RoomMeasurement {
         func ping(_ lost: Int) -> PingResult { PingResult(host: "h", sent: 70, received: 70 - lost, timesMs: Array(repeating: 4, count: 70 - lost)) }
-        return RoomMeasurement(roomID: room.id, date: day(n), samples: [WifiSample(date: day(n), ssid: "Home", bssid: hall, rssi: -50, txRateMbps: 800, channel: 44, band: .ghz5)],
+        return RoomMeasurement(spotID: room.id, date: day(n), samples: [WifiSample(date: day(n), ssid: "Home", bssid: hall, rssi: -50, txRateMbps: 800, channel: 44, band: .ghz5)],
                                gatewayPing: lostOut == nil ? nil : ping(lostLocal), internetPing: lostOut.map(ping),
                                speed: down.map { SpeedResult(downMbps: $0, upMbps: 20, responsivenessRPM: rpm) })
     }
@@ -181,11 +181,11 @@ final class IssueTests: XCTestCase {
 
     func testRenamingARoom() {
         func finding(_ topic: Finding.Topic, _ title: String, _ evidence: String) -> Finding {
-            Finding(topic, severity: .info, title: title, evidence: evidence, suggestions: [], sources: [], roomIDs: [room.id])
+            Finding(topic, severity: .info, title: title, evidence: evidence, suggestions: [], sources: [], spotIDs: [room.id])
         }
         func renamed(_ finding: Finding) -> [String] {
             var issue = Issue(id: "x", checks: [.init(source: .init(id: "1", kind: .measurement, date: t0), finding: finding)])
-            issue.renameRoom(room.id, from: "Office", to: "Study $1")
+            issue.renamePlace(room.id, from: "Office", to: "Study $1")
             return [issue.checks[0].finding!.title, issue.checks[0].finding!.evidence]
         }
         XCTAssertEqual(renamed(finding(.sticky, "Office: wrong", "While Office was available in Office.")), ["Study $1: wrong", "While Office was available in Office."])
@@ -196,8 +196,8 @@ final class IssueTests: XCTestCase {
     func testWalkScansCountInRoomsNeverMeasured() throws {
         func walk(_ n: Double, onOffice: Bool) -> Recording {
             let m = measure(room, day: n, onOffice: onOffice)
-            var walk = Recording(kind: .walk, intervalSeconds: 1, points: [RecordingPoint(date: day(n), sample: m.samples[0], roomID: room.id)])
-            walk.scans = [RoomScan(date: day(n), roomID: room.id, link: m.samples[0], heard: m.heard)]
+            var walk = Recording(kind: .walk, intervalSeconds: 1, points: [RecordingPoint(date: day(n), sample: m.samples[0], spotID: room.id)])
+            walk.scans = [RoomScan(date: day(n), spotID: room.id, link: m.samples[0], heard: m.heard)]
             return walk
         }
         var all: [Issue] = []

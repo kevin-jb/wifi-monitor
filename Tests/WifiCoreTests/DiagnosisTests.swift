@@ -9,9 +9,9 @@ final class DiagnosisTests: XCTestCase {
                          gateway: PingResult? = nil, internet: PingResult? = nil, heard: [HeardNetwork] = [], otherRoute: Bool = false) -> RoomSummary {
         let room = Room(name: name)
         let sample = WifiSample(date: Date(), ssid: "Home", bssid: bssid, rssi: rssi, noise: noise, txRateMbps: rate, channel: channel, band: band, widthMHz: width)
-        let m = RoomMeasurement(roomID: room.id, date: Date(), samples: [sample, sample, sample], gatewayPing: gateway, internetPing: internet,
+        let m = RoomMeasurement(spotID: room.id, date: Date(), samples: [sample, sample, sample], gatewayPing: gateway, internetPing: internet,
                                 speed: down.map { SpeedResult(downMbps: $0, upMbps: 20, responsivenessRPM: rpm) }, heard: heard, otherRouteActive: otherRoute)
-        return RoomSummary(room: room, measurement: m, bestDownMbps: down)!
+        return RoomSummary(place: room.places[0], measurement: m, bestDownMbps: down)!
     }
     private func ping(lost: Int = 0, ms: Double = 4) -> PingResult {
         PingResult(host: "h", sent: 50, received: 50 - lost, timesMs: Array(repeating: ms, count: 50 - lost))
@@ -100,7 +100,7 @@ final class DiagnosisTests: XCTestCase {
     func testDemoHouse() {
         let data = DemoData.data()
         let rooms = RoomSummary.latest(rooms: data.rooms, measurements: data.measurements)
-        XCTAssertEqual(rooms.map(\.room.name), ["Living room", "Kitchen", "Office", "Bedroom", "Garage"])
+        XCTAssertEqual(rooms.map(\.place.name), ["Living room", "Kitchen (Table)", "Kitchen (Balcony door)", "Office", "Bedroom", "Garage"])
         XCTAssertEqual(rooms.first?.grade, .good)
         XCTAssertEqual(rooms.last?.grade, .poor)
         let found = ids(rooms, recordings: [DemoData.walk(rooms: data.rooms)], unifi: DemoData.snapshot)
@@ -219,11 +219,11 @@ final class StoreTests: XCTestCase {
             (nil, -45, office), (kitchen, -55, hall), (kitchen, nil, hall),
         ]
         var walk = Recording(kind: .walk, intervalSeconds: 1, points: steps.enumerated().map { i, step in
-            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { link($0, step.bssid, Double(i)) }, roomID: step.room)
+            RecordingPoint(date: at(Double(i)), sample: step.rssi.map { link($0, step.bssid, Double(i)) }, spotID: step.room)
         })
-        walk.scans = [RoomScan(date: at(4), roomID: bedroom, link: link(-72, hall, 4), heard: [])]
+        walk.scans = [RoomScan(date: at(4), spotID: bedroom, link: link(-72, hall, 4), heard: [])]
         let visits = RecordingAnalysis.visits(in: walk, events: RecordingAnalysis.events(in: walk))
-        XCTAssertEqual(visits.map(\.roomID), [kitchen, bedroom, kitchen])
+        XCTAssertEqual(visits.map(\.spotID), [kitchen, bedroom, kitchen])
         XCTAssertEqual(visits.map(\.start), [at(1), at(3), at(7)])
         XCTAssertEqual(visits.map(\.end), [at(3), at(6), at(8)])
         XCTAssertEqual(visits.map(\.typical), [-55, -70, -55])

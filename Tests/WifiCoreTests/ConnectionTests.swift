@@ -192,7 +192,7 @@ final class ConnectionTests: XCTestCase {
     func testFailingNamesInARoomOnANetworkThatBlocksPings() {
         let room = Room(name: "Office")
         func ids(_ internet: PingResult?) -> [String] {
-            var m = RoomMeasurement(roomID: room.id, date: t0, samples: [WifiSample(date: t0, rssi: -50)], internetPing: internet)
+            var m = RoomMeasurement(spotID: room.id, date: t0, samples: [WifiSample(date: t0, rssi: -50)], internetPing: internet)
             m.dns = PingResult(host: "DNS", sent: 3, received: 0, timesMs: [])
             return Diagnosis(rooms: RoomSummary.latest(rooms: [room], measurements: [m])).findings().map(\.id)
         }

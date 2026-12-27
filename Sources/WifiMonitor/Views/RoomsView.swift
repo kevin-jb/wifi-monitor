@@ -34,15 +34,15 @@ struct RoomsView: View {
                             Color.clear.frame(height: 1)
                         }
                         .font(.label).foregroundStyle(.muted).padding(.vertical, 12)
-                        ForEach(model.saved.rooms) { room in
+                        ForEach(model.saved.places) { place in
                             Rule()
-                            RoomRow(room: room, summary: model.summaries.first { $0.id == room.id }, speedTest: speedTest, isWide: isWide)
+                            RoomRow(place: place, summary: model.summaries.first { $0.id == place.id }, speedTest: speedTest, isWide: isWide)
                         }
                     }
                     .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { isWide = $0 }
                 }
             }
-            .navigationDestination(for: Room.self) { RoomDetail(roomID: $0.id) }
+            .navigationDestination(for: Place.self) { RoomDetail(spotID: $0.id) }
         }
     }
 
@@ -83,23 +83,23 @@ private struct RoomColumns<Name: View, Score: View, Figures: View, Actions: View
 
 private struct RoomRow: View {
     @Environment(AppModel.self) private var model
-    var room: Room
+    var place: Place
     var summary: RoomSummary?
     var speedTest: Bool
     var isWide: Bool
 
-    private var stage: AppModel.Stage? { model.measuring?.room.id == room.id ? model.measuring?.stage : nil }
+    private var stage: AppModel.Stage? { model.measuring?.place.id == place.id ? model.measuring?.stage : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             RoomColumns(isWide: isWide) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(room.name).font(.heading).tracking(-0.2).lineLimit(2)
+                    Text(place.name).font(.heading).tracking(-0.2).lineLimit(2)
                     Group {
                         if let summary {
                             Text(summary.measurement.date, format: .relative(presentation: .named))
                         } else {
-                            Text(model.measurements(of: room).isEmpty ? "Not measured yet" : "Only measured as a test so far")
+                            Text(model.measurements(of: place).isEmpty ? "Not measured yet" : "Only measured as a test so far")
                         }
                     }
                     .font(.label).foregroundStyle(.muted).lineLimit(2)
@@ -126,10 +126,10 @@ private struct RoomRow: View {
                     if stage != nil {
                         Button { model.cancelMeasuring() } label: { Text("Cancel").frame(maxWidth: .infinity) }
                     } else {
-                        Button { model.measure(room, speedTest: speedTest) } label: { Text("Measure").frame(maxWidth: .infinity) }
+                        Button { model.measure(place, speedTest: speedTest) } label: { Text("Measure").frame(maxWidth: .infinity) }
                             .disabled(model.isBusy || model.isDemo)
                     }
-                    NavigationLink("Details", value: room).buttonStyle(.consoleLink)
+                    NavigationLink("Details", value: place).buttonStyle(.consoleLink)
                 }
             }
             Group {
@@ -153,20 +153,21 @@ private struct RoomRow: View {
 private struct RoomDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var roomID: UUID
+    var spotID: UUID
     @ViewState private var name = ""
     @ViewState private var renaming = false
     @ViewState private var deleting = false
 
-    private var room: Room? { model.saved.rooms.first { $0.id == roomID } }
+    private var place: Place? { model.saved.places.first { $0.id == spotID } }
+    private var room: Room? { model.saved.rooms.first { $0.id == place?.roomID } }
 
     var body: some View {
-        if let room {
-            let summary = model.summaries.first { $0.id == roomID }
-            let all = model.measurements(of: room)
+        if let room, let place {
+            let summary = model.summaries.first { $0.id == spotID }
+            let all = model.measurements(of: place)
             PageBody {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(room.name).pageTitle()
+                    Text(place.name).pageTitle()
                     if let summary {
                         Text("\(summary.score)").font(.score).padding(.leading, 8)
                         Label { Text(summary.grade.rawValue) } icon: { Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color) }
