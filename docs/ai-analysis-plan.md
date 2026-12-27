@@ -1,6 +1,6 @@
 # AI Analysis mode: implementation plan
 
-Updated 26 December 2026, after a review. Written against version 0.4.0 (commit `a2b0c86`).
+Updated 27 December 2026. Written against version 0.4.0 (commit `a2b0c86`).
 
 ## What this is for
 
@@ -30,12 +30,12 @@ The requirements are in a separate document. Codes such as S1 and P10 are its nu
 | Release | You get | Pull requests |
 |---|---|---|
 | 0.4.1 | The existing report stops showing parts of hardware addresses | 1 |
-| 0.5.0 | Home form, review screen, and export for any AI, using what the app already saves | 2 to 5 |
+| 0.5.0 | Home form, review screen, and export for any AI, using what the app already saves. Needs macOS 27 from here on. | 2 to 5 |
 | 0.6.0 | Guided scan | 6 to 8 |
 | 0.7.0 | AI fixes tracked in the app, re-scans, more UniFi data | 9 to 12 |
 | Decision | Is pasting enough? If not: the connector, analysis inside the app, or both | |
 | 0.8.0 | Connector for the Claude and ChatGPT desktop apps | 13 and 14 |
-| Later | Analysis inside the app, on macOS 27 | Outline only |
+| Later | Analysis inside the app, with Claude or ChatGPT | Outline only |
 
 Four choices shape the rest:
 
@@ -46,7 +46,7 @@ Four choices shape the rest:
 
 ## Decisions
 
-**Made on 26 December 2026:**
+**Made so far:**
 
 | Decision | Chosen | Instead of | Why |
 |---|---|---|---|
@@ -54,14 +54,16 @@ Four choices shape the rest:
 | Order | Track fixes, then decide on the connector | Connector first | The connector saves one paste and has the most unknowns |
 | Packages | Fixed once reviewed. "Share all" means every reviewed package. | Rebuilt whenever data changes | Otherwise the connector could share something you haven't seen |
 | Findings | Sent as fields | Sent as the app's sentences | Sentences hold names and addresses that would need search and replace |
-| macOS | 15 or later, from 0.5.0. Newer still as soon as a release gains from it. | 14 or later | The official connector library needs 15, and CI has never tested 14. Analysis inside the app would need 27. Nothing before that gains from 26 or 27. |
-| Connector code | The official Swift library | Writing the protocol by hand | It already speaks the old and new versions of the protocol |
+| macOS | 27 or later, from 0.5.0. Version 0.4.1 is the last one for older Macs. | 14 or later | One version to build and test. Apple's framework for AI models needs 27, and so does Anthropic's package for it. The cost: macOS 27 runs only on Macs with Apple silicon. |
+| Reaching ChatGPT | Not only through Apple's framework. Pasting and the connector don't use it, and inside the app ChatGPT gets its own direct connection to OpenAI. | Everything through Apple's framework | OpenAI has no official package for the framework |
+| Connector code | The official Swift library | Writing the protocol by hand | It works on macOS 27 and already speaks the old and new versions of the protocol |
 
 **Still open.** Each has a default, so work can start.
 
 | Question | Default in this plan | Needed before |
 |---|---|---|
-| Is the app only for you, or for others too? | You, and people who build it themselves, as today. For anyone else, the app and helper need an Apple Developer ID and notarization. | PR 13 |
+| Does your own Mac run macOS 27? That needs Apple silicon. | Yes. If not, raise the minimum only when analysis inside the app is built. | PR 4 |
+| Is the app only for you, or for others too? | You, and people who build it themselves, as today. For anyone else, the app and helper need an Apple Developer ID and notarization, and those people need macOS 27 too. | PR 13 |
 | Is paying per use for an AI company's API acceptable? | Decide after 0.7.0, together with the connector | Analysis inside the app |
 | Several spots in one large room, or a garden? | Add each spot as its own room, such as "Living room, sofa". No new code. | – |
 | May the AI save its fix list through the connector? | No. The helper stays read-only and you paste the reply. | PR 13 |
@@ -369,7 +371,7 @@ The last pull request of each release also raises the version in `Support/Info.p
 
 **PR 4. Home form** (D1)
 - **Files:** new `AnalysisModel.swift`, `Views/AnalysisView.swift`, `Views/HomeForm.swift`. Change `Store.swift`, `ContentView.swift`, `Package.swift`, `Support/Info.plist`, `README.md`, `.github/workflows/build.yml`.
-- Raise the minimum to macOS 15 in `Package.swift`, `Info.plist` and the README. Add GitHub's macOS 27 machine (`xcode-27`) to CI, next to 15 and 26.
+- Raise the minimum to macOS 27 in `Package.swift`, `Info.plist` and the README. In CI, one Mac job on GitHub's macOS 27 machine (`xcode-27`) replaces the ones on 15 and 26.
 - Add the AI Analysis page to the sidebar, with the form. It saves as you type.
 - **Tests:** the form survives saving and loading. A file from a newer version isn't overwritten. Facts about a deleted room are removed.
 
@@ -449,8 +451,8 @@ By now the whole loop works, with one paste in each direction. There are two way
 |---|---|---|
 | Removes | The first paste | Both |
 | You pay with | Your existing Claude or ChatGPT plan | Your own API account, per use |
-| Needs | macOS 15 | macOS 27, which runs only on Macs with Apple silicon |
-| Main unknown | How each desktop app treats a local helper (check B) | No official package for ChatGPT was found |
+| Needs | A desktop app from Anthropic or OpenAI | An API key |
+| Main unknown | How each desktop app treats a local helper (check B) | Anthropic's package is still in beta |
 
 ### Release 0.8.0: connector
 
@@ -467,7 +469,7 @@ By now the whole loop works, with one paste in each direction. There are two way
 **PR 14. Connector setup, release 0.8.0** (L1, L4 to L6, P1)
 - **Files:** new `Views/ConnectorSetup.swift`, `Support/Connector/manifest.json`. Change `scripts/build-app.sh`, `Views/AnalysisView.swift`, `README.md`.
 - `build-app.sh` builds and signs the helper, puts it in the app, and makes the one-click bundle for Claude Desktop. For ChatGPT, the app copies the helper to a fixed place in its folder and shows what to paste under Settings > MCP servers.
-- Building from source then needs Xcode or its Command Line Tools 26.2 or later, because the library needs Swift 6.2.3. CI's macOS 15 machine uses Xcode 16.4 by default, so it has to select a newer one. The first build also takes a few minutes longer: a tiny helper took 3.5 minutes here.
+- The first build takes a few minutes longer: a tiny helper took 3.5 minutes here. The library needs Swift 6.2.3, which the tools for macOS 27 already include.
 - Setup says plainly that whatever the AI reads goes to Anthropic or OpenAI (L5). Show when each package was last read (L6).
 - Claude Desktop keeps its own copy of the helper. The package has a version number, so an old copy can say that it needs updating.
 - **Tests:** CI builds the bundle and starts the helper from inside it.
@@ -477,7 +479,14 @@ By now the whole loop works, with one paste in each direction. There are two way
 
 Only worth planning in detail if you decide that paying per use is acceptable. **Goal:** go from an API key to a fix list without leaving the app.
 
-**macOS 27 makes this much smaller.** Apple's Foundation Models framework now works with models from other companies through one interface, including streaming and replies in a fixed format. Anthropic publishes [an official package](https://github.com/anthropics/ClaudeForFoundationModels) for it, still in beta. So the app wouldn't need its own code for requests, streaming and reading replies. This release would raise the minimum to macOS 27.
+**Two ways to connect, behind one small interface in the app:** send a package, show progress, return the reply. The rest of the app doesn't know which one is used (C2).
+
+| | Claude | ChatGPT |
+|---|---|---|
+| How | Apple's Foundation Models framework, with [Anthropic's official package](https://github.com/anthropics/ClaudeForFoundationModels) | The app's own direct connection to OpenAI's API |
+| Why | The framework and package already handle requests, streaming and replies in a fixed format | OpenAI has no official package for the framework. Community ones exist, but your API key would pass through their code. |
+| Work for us | Small | Larger: request, streaming, errors and refused redirects are our own code |
+| Later | – | If OpenAI publishes a package, it can replace our code without changing the rest |
 
 **Apple's own models don't fit yet.** The model on the Mac takes 4,000 to 8,000 tokens and the one on Apple's servers 32,000. A busy 10-room package is roughly 30,000 before the reply, by my estimate. The server model also needs Apple's permission for each app, which an app you build yourself doesn't have. Look at this again when it's time, because it would cost nothing per use.
 
@@ -490,7 +499,7 @@ Only worth planning in detail if you decide that paying per use is acceptable. *
 
 **To settle then:**
 
-- **ChatGPT (C2).** Without an official package, the app needs its own provider for the same interface. The choice is to write one or to start with Claude only.
+- **Which first?** The requirements want Claude and ChatGPT together (C2). Claude is less work, so it could come first.
 - **Building without Xcode.** Apple's shortcut for fixed-format replies (`@Generable`) may need the full Xcode, as `@State` does since the macOS 27 SDK.
 - **Failures (C4, C6).** A message each for a wrong key, no credit, too many requests, no internet and a timeout. A reply that was cut short needs a higher limit on the retry.
 - **Automatic analysis (C7)** has to fit with reviewing every package. One way: skip the review only if the package has no new kind of data and you agreed to it once.
@@ -594,9 +603,10 @@ A cloud session can build and test `WifiCore`, `DemoPackages` and the helper. It
 
 **Read in the source:**
 
-- The Swift library supports protocol versions from 2024-11-05 to 2026-07-28, needs macOS 15 and Swift 6.2.3, and runs on Linux.
+- The Swift library supports protocol versions from 2024-11-05 to 2026-07-28, needs macOS 15 or later and Swift 6.2.3, and runs on Linux.
 - Apple's documentation gives the sizes of its models and the macOS versions they need. Anthropic's package needs macOS 27 and accepts your own API key. I read its code but couldn't run it, because that takes a Mac.
-- GitHub's macOS 15 machine has Xcode 26.3 installed, with 16.4 as the default. The `xcode-27` machine runs macOS 27.
+- I found no OpenAI package for Apple's framework, but at least four from the community. I read only their descriptions.
+- GitHub's `xcode-27` machine runs macOS 27.
 
 **Not confirmed:**
 
