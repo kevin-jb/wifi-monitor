@@ -12,6 +12,9 @@ public struct PackageRecords: Equatable, Sendable {
 
     public subscript(id: String) -> [String: JSONValue]? { records[id] }
 
+    /// All of them, such as m-2 before m-10.
+    var ids: [String] { records.keys.sorted { $0.compare($1, options: .numeric) == .orderedAscending } }
+
     /// The IDs that aren't in the package, in the same order. An AI may have made them up.
     public func unknown(in ids: [String]) -> [String] { ids.filter { records[$0] == nil && !$0.hasPrefix("package-") } }
 

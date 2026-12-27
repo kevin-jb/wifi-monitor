@@ -25,16 +25,28 @@ jobs:
       - name: Test
         run: swift test
 
+  # The helper for desktop AI apps. Its library takes a few minutes to build.
+  connector:
+    runs-on: ubuntu-latest
+    container: swift:6.4
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test --package-path Connector
+
   mac:
     # GitHub's name for its macOS 27 machine.
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Show the versions
         run: sw_vers && swift --version
       - name: Test
         run: swift test
+      - name: Test the helper for desktop AI apps
+        run: swift test --package-path Connector
       - name: Build the app
         run: ./scripts/build-app.sh
       - name: Check the Apple tools the app depends on

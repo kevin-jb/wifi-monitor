@@ -249,12 +249,17 @@ public enum DemoData {
                 let date = now.addingTimeInterval(-age * 86_400 + Double(r) * 300 - 7_200)
                 let link = own(r, 0)
                 let times = (0..<70).map { 6 + Double($0 * 7 % 13) * 1.7 }
-                var m = RoomMeasurement(spotID: room.id, date: date, samples: (0..<25).map {
+                // In steps, because the compiler takes long for all of it at once.
+                let samples = (0..<25).map {
                     WifiSample(date: date.addingTimeInterval(Double($0)), ssid: ssid, bssid: link.bssid, rssi: link.rssi - 12 + better + $0 % 5, noise: -90 - $0 % 3, txRateMbps: 432.4 + Double($0 % 4) * 72,
                                channel: link.channel, band: link.band, widthMHz: 80, phyMode: "Wi-Fi 6E")
-                }, gatewayPing: PingResult(host: "192.0.2.1", sent: 70, received: 69, timesMs: times), internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50, timesMs: times.map { $0 + 11.3 }),
+                }
+                let neighbours = (0..<24).map { i in
+                    HeardNetwork(ssid: "Neighbour \(i)", bssid: "06:0\(i / 10):0\(i % 10):00:00:01", rssi: -62 - i % 9, channel: i < 12 ? 1 + i : 36 + (i - 12) * 4, band: i < 12 ? .ghz2 : .ghz5, widthMHz: 20)
+                }
+                var m = RoomMeasurement(spotID: room.id, date: date, samples: samples, gatewayPing: PingResult(host: "192.0.2.1", sent: 70, received: 69, timesMs: times), internetPing: PingResult(host: "1.1.1.1", sent: 50, received: 50, timesMs: times.map { $0 + 11.3 }),
                 speed: SpeedResult(downMbps: 410.2 - Double(r) * 31, upMbps: 41.9, responsivenessRPM: 240, idleLatencyMs: 14.2),
-                heard: (0..<6).map { own(r, $0) } + (0..<24).map { HeardNetwork(ssid: "Neighbour \($0)", bssid: "06:0\($0 / 10):0\($0 % 10):00:00:01", rssi: -62 - $0 % 9, channel: $0 < 12 ? 1 + $0 : 36 + ($0 - 12) * 4, band: $0 < 12 ? .ghz2 : .ghz5, widthMHz: 20) })
+                heard: (0..<6).map { own(r, $0) } + neighbours)
                 m.dns = PingResult(host: "dns", sent: 3, received: 3, timesMs: [11.2, 12, 19.7])
                 m.afterReconnect = false
                 data.measurements.append(m)
