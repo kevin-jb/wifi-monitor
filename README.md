@@ -71,11 +71,15 @@ Turning Wi-Fi off and on makes your Mac pick an access point afresh, which can h
 The app's own suggestions follow fixed rules. An AI can look at everything together, such as one cause behind three problems, or a fix that fits a rented home. The app makes a **package** for that, which works with Claude, ChatGPT and others:
 
 1. Open **AI Analysis**. Say what you know about your home, what's possible and what bothers you. Every answer is optional.
-2. Press **Review a New Package**. You see each kind of data, a readable version and the exact text.
-3. Press **Copy for AI** and paste it into a new chat. If it's long, use **Export for AI** and attach the file. **Save JSON** gives you only the data.
+2. Press **New Scan…** for a guided scan of your whole home, and follow the steps. When you finish it, its package opens. To use what you've already measured instead, press **Review a New Package**.
+3. Look through the package. You see each kind of data, a readable version and the exact text.
+4. Press **Copy for AI** and paste it into a new chat. If it's long, use **Export for AI** and attach the file. **Save JSON** gives you only the data.
 
 The instructions for the AI are inside the package, so you don't have to write any.
 
+- A **quick** scan measures every spot in about 20 seconds each. A **full** scan adds speed tests where you want them and a Walk Test.
+- You can pause a scan, skip or repeat a step, and quit the app. After 24 hours it can't be continued, but you can still finish it and use what it has.
+- If your connection drops, let Drop Monitor record for at least 30 minutes and attach the recording to the scan, also afterwards.
 - A package never changes. Once you copy, export or save it, it's kept under its number. After new measurements, review a new one.
 - An AI can be wrong. It's asked to name the measurements behind each piece of advice, so check those before you buy or drill anything.
 - To leave out the names of rooms, spots and access points, turn on **Replace the names** in the review. They become "Room 1", "spot A" and "Access point A".

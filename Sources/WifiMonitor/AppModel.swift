@@ -31,9 +31,6 @@ final class AppModel {
     /// Long enough for the Mac to settle on an access point after entering a room.
     private static let walkScanDelay = 30.0
 
-    /// How long after joining Wi-Fi the choice of access point says little about roaming.
-    private static let reconnectWindow: TimeInterval = 600
-
     let isDemo: Bool
     let location = LocationPermission()
 
@@ -71,7 +68,11 @@ final class AppModel {
     /// False until UniFi has answered or failed, because it names the access points that
     /// findings are about.
     @ObservationIgnored private var canRecordIssues = false
-    @ObservationIgnored private var lastReconnect: Date?
+    /// When the Mac last joined Wi-Fi, if the app was open.
+    @ObservationIgnored private(set) var lastReconnect: Date?
+    @ObservationIgnored let launched = Date()
+    /// Gets the ID of a recording once it's saved, or nil if it was too short.
+    @ObservationIgnored private var recordingEnded: ((UUID?) -> Void)?
     @ObservationIgnored private var measureTask: Task<Void, Never>?
     @ObservationIgnored private var recordTask: Task<Void, Never>?
 
@@ -104,7 +105,11 @@ final class AppModel {
         refresh()
         // In the model, because closing the window can remove the views before the app quits.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopRecording() }
+            MainActor.assumeIsolated {
+                // The recording is kept, but whoever asked for it didn't get to finish it.
+                self?.recordingEnded = nil
+                self?.stopRecording()
+            }
         }
     }
 
@@ -235,7 +240,8 @@ final class AppModel {
 
     var isBusy: Bool { measuring != nil || recording != nil || isScanning }
 
-    func measure(_ place: Place, speedTest: Bool) {
+    /// `then` gets the ID of the measurement, or the error instead of the window's message.
+    func measure(_ place: Place, speedTest: Bool, then: ((Result<UUID, Error>) -> Void)? = nil) {
         guard !isBusy, !isDemo else { return }
         measuring = Measuring(place: place, stage: .signal)
         measureTask = Task {
@@ -245,8 +251,11 @@ final class AppModel {
                 guard saved.places.contains(where: { $0.id == place.id }) else { return }
                 saved.measurements.append(result)
                 save()
+                then?(.success(result.id))
             } catch is CancellationError {
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                if let then { then(.failure(error)) } else { errorMessage = error.localizedDescription }
+            }
         }
     }
 
@@ -260,7 +269,7 @@ final class AppModel {
         guard let interface = WifiReader.interfaceName, await WifiReader.sample() != nil else { throw NotConnected() }
         let route = Route.current(interface: interface)
         var result = RoomMeasurement(spotID: place.id, date: Date(), samples: [], otherRouteActive: route.otherRouteActive)
-        result.afterReconnect = lastReconnect.map { Date().timeIntervalSince($0) < Self.reconnectWindow } ?? false
+        result.afterReconnect = lastReconnect.map { Date().timeIntervalSince($0) < HomeScan.settling } ?? false
 
         async let gateway = pingIfKnown(route.gateway, interface)
         async let internet = pingIfKnown(NetworkTests.internetHost, interface)
@@ -358,7 +367,7 @@ final class AppModel {
 
     // MARK: Recording
 
-    func startRecording(_ kind: Recording.Kind) {
+    func startRecording(_ kind: Recording.Kind, then: ((UUID?) -> Void)? = nil) {
         guard !isBusy, !isDemo else { return }
         guard let interface = WifiReader.interfaceName else {
             errorMessage = "This Mac has no Wi-Fi interface."
@@ -366,6 +375,7 @@ final class AppModel {
         }
         let interval = kind == .walk ? 1.0 : 5.0
         recording = Recording(kind: kind, intervalSeconds: interval)
+        recordingEnded = then
         // Keeps the Mac from idling to sleep mid-recording. The display may still sleep.
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Recording Wi-Fi")
         recordTask = Task {
@@ -442,10 +452,16 @@ final class AppModel {
         recording = nil
         walkSpot = nil
         walkScan = nil
-        guard finished.points.count > 1 else { return }
+        let ended = recordingEnded
+        recordingEnded = nil
+        guard finished.points.count > 1 else {
+            ended?(nil)
+            return
+        }
         persist(finished)
         recordings.insert(finished, at: 0)
         refresh()
+        ended?(finished.id)
     }
 
     private func persist(_ recording: Recording) {

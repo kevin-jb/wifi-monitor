@@ -126,6 +126,16 @@ public enum DemoData {
         return PackageInput(data: data, recordings: [walk], unifi: [unifi], directory: directory, home: home(data.rooms), number: 1, date: now)
     }
 
+    /// A guided scan that's halfway through the demo house.
+    public static func scan(_ data: SavedData, unifi: UniFiSnapshot?, now: Date = Date()) -> HomeScan {
+        var scan = HomeScan(number: 1, kind: .full, rooms: data.rooms, routerRoom: data.rooms.first?.id, speedTests: HomeScan.firstSpots(data.rooms), warnings: [], unifi: unifi, now: now.addingTimeInterval(-900))
+        for index in 0..<3 {
+            guard let measurement = data.measurements.last(where: { $0.spotID == scan.steps[index].spotID }) else { continue }
+            scan.set(index == 2 ? .skipped : .done(measurement.id), for: index)
+        }
+        return scan
+    }
+
     /// Packages for finding out whether an AI gives good advice. What it should say is known,
     /// because the house is made up.
     public static func packages(now: Date = Date()) throws -> [(name: String, draft: PackageDraft)] {

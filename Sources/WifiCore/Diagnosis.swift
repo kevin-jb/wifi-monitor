@@ -670,7 +670,7 @@ public struct Diagnosis {
         value < 10 && value != value.rounded() ? String(format: "%.1f", value) : String(Int(value.rounded()))
     }
 
-    static func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+    public static func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
 
     static func list(_ names: [String]) -> String {
         guard names.count > 1 else { return names.first ?? "" }
