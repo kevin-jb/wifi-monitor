@@ -86,21 +86,29 @@ public struct HomeFile: Codable, Equatable, Sendable {
     enum Unreadable: Error { case newerVersion }
 
     public var profile = HomeProfile()
+    /// Whether packages leave out the names of rooms, spots and access points.
+    public var hidesNames = false
+    /// The highest number a package ever had, so that none is used twice.
+    public var lastPackage = 0
 
     public init() {}
 
-    private enum CodingKeys: CodingKey { case version, profile }
+    private enum CodingKeys: CodingKey { case version, profile, hidesNames, lastPackage }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guard try c.decode(Int.self, forKey: .version) <= Self.version else { throw Unreadable.newerVersion }
         profile = try c.decode(HomeProfile.self, forKey: .profile)
+        hidesNames = try c.decodeIfPresent(Bool.self, forKey: .hidesNames) ?? false
+        lastPackage = try c.decodeIfPresent(Int.self, forKey: .lastPackage) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(Self.version, forKey: .version)
         try c.encode(profile, forKey: .profile)
+        try c.encode(hidesNames, forKey: .hidesNames)
+        try c.encode(lastPackage, forKey: .lastPackage)
     }
 }
 

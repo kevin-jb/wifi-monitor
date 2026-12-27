@@ -44,14 +44,16 @@ jobs:
       - name: Open every page and take screenshots
         run: |
           mkdir shots
-          for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions "AI Analysis" UniFi; do
-            "build/WiFi Monitor.app/Contents/MacOS/WifiMonitor" --demo -page "$page" &
+          shoot() {
+            "build/WiFi Monitor.app/Contents/MacOS/WifiMonitor" --demo "${@:2}" &
             pid=$!
             sleep 6
             kill -0 $pid
-            screencapture -x "shots/$page.png"
+            screencapture -x "shots/$1.png"
             kill $pid
-          done
+          }
+          for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions "AI Analysis" UniFi; do shoot "$page" -page "$page"; done
+          shoot "Review package" -page "AI Analysis" -review YES
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

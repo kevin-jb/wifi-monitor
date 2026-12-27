@@ -1,7 +1,7 @@
 import Foundation
 
 /// One name or address that something else stands for.
-public struct Replacement: Equatable, Sendable {
+public struct Replacement: Hashable, Sendable {
     public var old: String
     public var new: String
 }

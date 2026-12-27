@@ -211,7 +211,6 @@ final class PackageTests: XCTestCase {
         XCTAssertEqual(draft.package.drops.value?.problems.count, 100)
         XCTAssertGreaterThan(draft.json.count, 40_000)
         XCTAssertLessThan(draft.json.count, 100_000)
-        XCTAssertFalse(draft.isLarge)
     }
 
     // MARK: Privacy

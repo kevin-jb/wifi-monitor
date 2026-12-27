@@ -39,8 +39,23 @@ public struct PackageDraft: Equatable, Sendable {
     /// What was replaced in the text you typed.
     public var replaced: [Replacement]
 
-    /// Some chats refuse or shorten more than this.
-    public var isLarge: Bool { json.count > 100_000 }
+}
+
+/// One you shared. It never changes.
+public struct SavedPackage: Equatable, Identifiable, Sendable {
+    public var number: Int
+    public var draft: PackageDraft
+    public var id: Int { number }
+
+    public init(number: Int, draft: PackageDraft) {
+        self.number = number
+        self.draft = draft
+    }
+
+    /// The kinds of data that weren't in this one. They deserve a closer look.
+    public func newKinds(in package: ScanPackage) -> Set<String> { Set(package.contains).subtracting(draft.package.contains) }
+
+    public func date(in timeZone: TimeZone = .current) -> Date? { PackageBuilder.formatter(timeZone).date(from: draft.package.madeAt) }
 }
 
 public struct PackageBuilder {
@@ -87,11 +102,16 @@ public struct PackageBuilder {
         }
         typed = TypedText(names: names, ownNetworks: around.ownNetworks, otherNetworks: around.otherNetworks,
                           keep: Set(places.flatMap { [$0.roomName, $0.spotName] } + input.directory.accessPoints.map(\.name)), hidden: hidden)
-        formatter = DateFormatter()
+        formatter = Self.formatter(input.timeZone)
+    }
+
+    static func formatter(_ timeZone: TimeZone) -> DateFormatter {
+        let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = input.timeZone
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return formatter
     }
 
     // MARK: Everything together
@@ -118,9 +138,9 @@ public struct PackageBuilder {
         let dates = chosen.map(\.measurement.date) + [walk, watch].compactMap { $0?.start }
         let home = self.home(), limits = self.limits()
         let contains: [(String, Bool)] = [
-            ("problems", !problems.isEmpty), ("measurements", !measurements.isEmpty), ("speed tests", measurements.contains { $0.speed != .unknown }),
+            ("home", home != Self.nothingSaid.home), ("limits", limits != Self.nothingSaid.limits), ("problems", !problems.isEmpty), ("measurements", !measurements.isEmpty), ("speed tests", measurements.contains { $0.speed != .unknown }),
             ("access points heard", measurements.contains { $0.heard != .unknown }), ("UniFi readings", unifi != .unknown),
-            ("Walk Test", walk != nil), ("Drop Monitor recording", watch != nil), ("findings", findings.value?.isEmpty == false), ("history", !history.isEmpty),
+            ("Walk Test", walk != nil), ("Drop Monitor recording", watch != nil), ("findings", findings.value?.isEmpty == false), ("earlier fixes", !history.isEmpty),
         ]
         return ScanPackage(
             package: "package-\(input.number)", madeAt: time(input.date), contains: contains.filter(\.1).map(\.0),
@@ -138,6 +158,11 @@ public struct PackageBuilder {
         return result.text
     }
     private func unlessEmpty(_ text: String) -> Known<String> { text.isEmpty ? .unknown : .known(text) }
+
+    private static let nothingSaid = (
+        home: ScanPackage.Home(type: .unknown, areaM2: .unknown, floors: .unknown, walls: .unknown, internetPlanMbps: .init(down: .unknown, up: .unknown), routerModel: .unknown, accessPointModels: .unknown),
+        limits: ScanPackage.Limits(ownership: .unknown, drillingPossible: .unknown, newCablePossible: .unknown, budget: .unknown, mustStay: .unknown)
+    )
 
     private mutating func home() -> ScanPackage.Home {
         let home = input.home
