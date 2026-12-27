@@ -127,6 +127,34 @@ final class HomeScanTests: XCTestCase {
         XCTAssertEqual(scan.watch, long.id)
     }
 
+    // MARK: Before it starts
+
+    func testWarnings() {
+        func warnings(otherRoute: Bool = false, hasLocation: Bool = true, joined: TimeInterval? = nil, launched: TimeInterval = -9_000) -> Set<HomeScan.Warning> {
+            HomeScan.warnings(otherRoute: otherRoute, hasLocation: hasLocation, lastJoin: joined.map(now.addingTimeInterval), launched: now.addingTimeInterval(launched), now: now)
+        }
+        XCTAssertEqual(warnings(), [])
+        XCTAssertEqual(warnings(otherRoute: true, hasLocation: false), [.otherRoute, .noLocation])
+        XCTAssertEqual(warnings(joined: -599), [.justJoined])
+        XCTAssertEqual(warnings(joined: -600), [])
+        // It hasn't seen your Mac join, but it hasn't been watching for long either.
+        XCTAssertEqual(warnings(launched: -599), [.joinTimeUnknown])
+        XCTAssertEqual(warnings(launched: -600), [])
+        XCTAssertEqual(warnings(joined: -30, launched: -60), [.justJoined])
+    }
+
+    func testHowLongItTakes() {
+        XCTAssertEqual(HomeScan.minutes(spots: 8, speedTests: 0, hasWalk: false), 3)
+        XCTAssertEqual(HomeScan.minutes(spots: 8, speedTests: 8, hasWalk: true), 13)
+        XCTAssertEqual(HomeScan.minutes(spots: 1, speedTests: 0, hasWalk: false), 1)
+    }
+
+    func testTheDemoScanIsHalfway() {
+        let input = DemoData.input(now: now), scan = DemoData.scan(input.data, unifi: input.unifi[0], now: now)
+        XCTAssertEqual(scan.steps.map(\.state).prefix(4), [.done(measurement(input, input.data.rooms[0].id)), .done(measurement(input, input.data.rooms[1].id)), .skipped, .pending])
+        XCTAssertTrue(scan.canResume(at: now))
+    }
+
     // MARK: Files
 
     func testAScanSurvivesQuitting() throws {

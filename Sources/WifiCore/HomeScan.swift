@@ -61,6 +61,28 @@ public struct HomeScan: Codable, Equatable, Identifiable, Sendable {
     /// One in each room, which is enough for a speed test.
     public static func firstSpots(_ rooms: [Room]) -> Set<UUID> { Set(rooms.compactMap(\.spots.first?.id)) }
 
+    // MARK: Before it starts
+
+    /// Just after joining Wi-Fi, the choice of access point says little about roaming.
+    public static let settling: TimeInterval = 600
+
+    public static func warnings(otherRoute: Bool, hasLocation: Bool, lastJoin: Date?, launched: Date, now: Date = Date()) -> Set<Warning> {
+        var found: Set<Warning> = []
+        if otherRoute { found.insert(.otherRoute) }
+        if !hasLocation { found.insert(.noLocation) }
+        if let lastJoin {
+            if now.timeIntervalSince(lastJoin) < settling { found.insert(.justJoined) }
+        } else if now.timeIntervalSince(launched) < settling {
+            found.insert(.joinTimeUnknown)
+        }
+        return found
+    }
+
+    /// Without the way from room to room.
+    public static func minutes(spots: Int, speedTests: Int, hasWalk: Bool) -> Int {
+        max(1, Int((Double(spots * 20 + speedTests * 40 + (hasWalk ? spots * 40 : 0)) / 60).rounded()))
+    }
+
     // MARK: While it runs
 
     /// The first step that nothing has been decided about.

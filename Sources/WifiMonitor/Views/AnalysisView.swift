@@ -5,13 +5,17 @@ import WifiCore
 struct AnalysisView: View {
     @Environment(AppModel.self) private var model
     @Environment(AnalysisModel.self) private var analysis
+    @Environment(ScanModel.self) private var scan
 
     var body: some View {
         PageBody {
             if let review = analysis.review {
                 PackageReview(review: review)
+            } else if scan.isOpen {
+                ScanView()
             } else {
                 if let problem = analysis.problem { Notice(text: problem, symbol: "exclamationmark.triangle", tint: .bad).textSelection(.enabled) }
+                ScanPanel()
                 PackageList()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("What an AI can't measure").pageTitle()
@@ -22,8 +26,12 @@ struct AnalysisView: View {
                 HomeForm()
             }
         }
-        // "-review YES" on the command line opens a package directly, for screenshots.
-        .onAppear { if model.isDemo, analysis.review == nil, UserDefaults.standard.bool(forKey: "review") { analysis.startReview() } }
+        // "-review YES" and "-scan YES" on the command line open these directly, for screenshots.
+        .onAppear {
+            guard model.isDemo else { return }
+            if analysis.review == nil, UserDefaults.standard.bool(forKey: "review") { analysis.startReview() }
+            if UserDefaults.standard.bool(forKey: "scan") { scan.isOpen = true }
+        }
     }
 }
 

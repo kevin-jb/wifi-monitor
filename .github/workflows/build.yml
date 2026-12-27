@@ -63,6 +63,7 @@ jobs:
           }
           for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions "AI Analysis" UniFi; do shoot "$page" -page "$page"; done
           shoot "Review package" -page "AI Analysis" -review YES
+          shoot "Guided scan" -page "AI Analysis" -scan YES
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

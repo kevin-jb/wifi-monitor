@@ -13,6 +13,8 @@ final class AnalysisModel {
         /// What an AI gets, to the letter.
         var text: String
         var sections: [PackageExport.Section]
+        /// The guided scan it's made from, if any.
+        var scan: HomeScan?
         /// Whether it was shared and can't change any more.
         var isKept: Bool
     }
@@ -38,7 +40,7 @@ final class AnalysisModel {
         get { file.hidesNames }
         set {
             change { $0.hidesNames = newValue }
-            if let review, !review.isKept { build(number: review.number, date: review.date) }
+            if let review, !review.isKept { build(number: review.number, date: review.date, scan: review.scan) }
         }
     }
 
@@ -79,26 +81,35 @@ final class AnalysisModel {
         return measured > made.addingTimeInterval(1)
     }
 
-    func startReview() {
-        build(number: app.isDemo ? (packages.first?.number ?? 0) + 1 : app.store.nextPackage(after: file.lastPackage), date: Date())
+    /// Without a scan, each spot's latest measurement is used.
+    func startReview(of scan: HomeScan? = nil) {
+        guard problem == nil else { return }
+        build(number: app.isDemo ? (packages.first?.number ?? 0) + 1 : app.store.nextPackage(after: file.lastPackage), date: Date(), scan: scan)
     }
 
-    func open(_ package: SavedPackage) { show(package.draft, number: package.number, date: package.date() ?? Date(), isKept: true) }
+    /// The number for the next guided scan, which is then taken.
+    func nextScan(after last: Int) -> Int {
+        let number = max(file.lastScan, last) + 1
+        change { $0.lastScan = number }
+        return number
+    }
+
+    func open(_ package: SavedPackage) { show(package.draft, number: package.number, date: package.date() ?? Date(), scan: nil, isKept: true) }
     func closeReview() { review = nil }
 
     /// The one before the package you're looking at.
     var previous: SavedPackage? { packages.first { $0.number < review?.number ?? 0 } }
 
-    private func build(number: Int, date: Date) {
+    private func build(number: Int, date: Date, scan: HomeScan?) {
         let input = PackageInput(data: app.saved, recordings: app.recordings, unifi: app.snapshot.map { [$0] } ?? [], directory: app.directory, home: file.profile,
-                                 hidesNames: file.hidesNames, number: number, date: date)
-        do { show(try PackageBuilder.build(input), number: number, date: date, isKept: false) } catch {
+                                 hidesNames: file.hidesNames, scan: scan, number: number, date: date)
+        do { show(try PackageBuilder.build(input), number: number, date: date, scan: scan, isKept: false) } catch {
             app.errorMessage = "The package couldn't be made: \(error.localizedDescription)"
         }
     }
 
-    private func show(_ draft: PackageDraft, number: Int, date: Date, isKept: Bool) {
-        review = Review(number: number, date: date, draft: draft, text: PackageExport.markdown(draft), sections: PackageExport.sections(draft.package), isKept: isKept)
+    private func show(_ draft: PackageDraft, number: Int, date: Date, scan: HomeScan?, isKept: Bool) {
+        review = Review(number: number, date: date, draft: draft, text: PackageExport.markdown(draft), sections: PackageExport.sections(draft.package), scan: scan, isKept: isKept)
     }
 
     /// Fixes the package under its number, because it's about to leave the app or just did.

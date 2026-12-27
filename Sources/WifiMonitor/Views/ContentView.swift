@@ -22,6 +22,7 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(AnalysisModel.self) private var analysis
+    @Environment(ScanModel.self) private var scan
     // "-page Rooms" on the command line opens a page directly, for screenshots.
     @ViewState private var page: Page? = UserDefaults.standard.string(forKey: "page").flatMap(Page.init) ?? .live
 
@@ -61,7 +62,10 @@ struct ContentView: View {
         .buttonStyle(.console).toggleStyle(ConsoleCheckboxStyle())
         .navigationTitle((page ?? .live).rawValue)
         .task { await model.start() }
-        .onChange(of: model.saved.rooms.map(\.id)) { analysis.roomsChanged() }
+        .onChange(of: model.saved.places.map(\.id)) {
+            analysis.roomsChanged()
+            scan.roomsChanged()
+        }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") {}
         } message: { Text(model.errorMessage ?? "") }
