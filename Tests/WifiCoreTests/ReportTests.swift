@@ -195,7 +195,7 @@ final class ReportTests: XCTestCase {
         XCTAssertTrue(fine.contains("No problems."))
         XCTAssertEqual(rows(fine), [])
         XCTAssertEqual(rows(report(recordings: [walk(before: -79)])),
-                       ["| \(time(4)) | 1 s | Switched from Hallway to another access point later than it should, -79 to -50 dBm |"])
+                       ["| \(time(4)) | 1 s | Switched from Hallway to Access point A later than it should, -79 to -50 dBm |"])
         XCTAssertTrue(rows(report(recordings: [walk(before: -60, lost: true)])).contains { $0.contains("with a short interruption") })
     }
 
@@ -222,7 +222,8 @@ final class ReportTests: XCTestCase {
         let text = Report.markdown(rooms: rooms, issues: issues.states(tests: []), recordings: [walk], directory: APDirectory())
         XCTAssertFalse(rows(text).isEmpty)
         for secret in ["Neighbour", "192.168.", "02:00:00:00:10", "02:00:00:00:20", "06:0"] { XCTAssertFalse(text.contains(secret), secret) }
-        XCTAssertFalse(rows(text).contains { $0.contains("AP …") })
+        // Suggestions name access points too, not only the tables.
+        for part in ["AP …", "00:10:0", "00:20:0"] { XCTAssertFalse(text.contains(part), part) }
     }
 
     func testFreeTextCannotBreakTheMarkdown() throws {
@@ -234,7 +235,7 @@ final class ReportTests: XCTestCase {
                                    recordings: [watch(points)], directory: APDirectory(learned: [hall: nasty]), date: t0)
         let escaped = "A\\|B\\\\\\|C / D / # E"
         XCTAssertTrue(text.contains("| \(escaped) | "))
-        XCTAssertTrue(text.contains("| Switched from \(escaped) to another access point"))
+        XCTAssertTrue(text.contains("| Switched from \(escaped) to Access point A"))
         XCTAssertTrue(text.contains("### A|B\\|C / D / # E\n"))
         XCTAssertTrue(text.contains("What was changed: One | two / ## Three / - four\n"))
         XCTAssertFalse(text.contains("\n# E"))
