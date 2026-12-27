@@ -42,17 +42,20 @@ public struct HomeScan: Codable, Equatable, Identifiable, Sendable {
     public var unifiAtStart: UniFiSnapshot?
     public private(set) var unifiAtEnd: UniFiSnapshot?
     public var warnings: Set<Warning>
+    /// When the change was made that a re-scan checks. Nil if an AI asked for the measurements.
+    public private(set) var fix: Date?
     /// How many steps went because their spot was deleted.
     public private(set) var deletedSpots = 0
 
     /// With `only`, just these spots are measured.
     public init(number: Int, kind: Kind, rooms: [Room], routerRoom: UUID?, speedTests: Set<UUID>, only: Set<UUID>? = nil,
-                warnings: Set<Warning>, unifi: UniFiSnapshot?, now: Date = Date()) {
+                warnings: Set<Warning>, unifi: UniFiSnapshot?, fix: Date? = nil, now: Date = Date()) {
         self.number = number
         self.kind = kind
         started = now
         self.warnings = warnings
         unifiAtStart = unifi
+        self.fix = fix
         let spots = (rooms.filter { $0.id == routerRoom } + rooms.filter { $0.id != routerRoom }).flatMap(\.spots).map(\.id).filter { only?.contains($0) ?? true }
         steps = spots.map { Step(task: .spot($0, speedTest: speedTests.contains($0))) }
         if kind == .full, spots.count > 1 { steps.append(Step(task: .walk)) }
@@ -76,6 +79,17 @@ public struct HomeScan: Codable, Equatable, Identifiable, Sendable {
             found.insert(.joinTimeUnknown)
         }
         return found
+    }
+
+    /// When a measurement counts again for comparing before and after. Nil if it does already.
+    public static func waitEnds(lastJoin: Date?, now: Date = Date()) -> Date? { lastJoin.map { $0.addingTimeInterval(settling) }.flatMap { $0 > now ? $0 : nil } }
+
+    /// What to measure again after a fix: the spots it's about, or all if it doesn't say. Only
+    /// spots with an earlier measurement can show a difference.
+    public static func recheck(_ wanted: Set<UUID>, after fix: Date, in data: SavedData) -> (spots: Set<UUID>, speedTests: Set<UUID>) {
+        let before = RoomComparison.before(fix, in: data), possible = Set(before.keys), about = wanted.intersection(possible)
+        let spots = about.isEmpty ? possible : about
+        return (spots, spots.filter { before[$0]?.speed != nil && before[$0]?.otherRouteActive == false })
     }
 
     /// Without the way from room to room.

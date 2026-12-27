@@ -52,6 +52,27 @@ public struct PackageLookup {
 
     private func text(_ value: JSONValue?) -> String? { value?.string.flatMap { $0 == "unknown" ? nil : $0 } }
 
+    // MARK: Where it is
+
+    /// The spots a fix is about, as far as they still exist. Without places, what it's based
+    /// on says where.
+    public func spots(_ fix: AgentReply.Fix) -> Set<UUID> {
+        let named = Set(fix.places.flatMap(spots))
+        return named.isEmpty ? Set(fix.evidence.flatMap(spots)) : named
+    }
+
+    /// Everything a room, spot, measurement or finding stands for. Empty for anything else.
+    public func spots(_ id: String) -> [UUID] {
+        guard let record = records[id] else { return [] }
+        switch id.prefix(while: { !$0.isNumber }) {
+        case "room-": return rooms.first { $0.id.uuidString == ids[id] }?.spots.map(\.id) ?? []
+        case "spot-": return rooms.flatMap(\.spots).map(\.id).filter { $0.uuidString == ids[id] }
+        case "m-", "visit-": return record["spot"]?.string.map(spots) ?? []
+        case "finding-": return record["about"]?.array.compactMap(\.string).flatMap(spots) ?? []
+        default: return []
+        }
+    }
+
     // MARK: Everything in one record
 
     public func details(_ id: String) -> [Detail] {

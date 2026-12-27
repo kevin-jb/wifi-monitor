@@ -31,7 +31,7 @@ struct FixedAdviceCard: View {
                 FixNote(note: note, date: date)
                 Rule()
                 let together = model.issues.filter { issues.contains($0.id) && $0.status == .fixed }.map { "“\($0.finding.title)”" }
-                if together.isEmpty { FixOutcome(date: date) } else {
+                if together.isEmpty { FixOutcome(date: date, about: analysis.lookup(for: advice.analysis)?.spots(advice.fix.advice) ?? []) } else {
                     PanelRow { Notice(text: "Marked together with \(together.joined(separator: ", ")), where you see your rooms before and after.") }
                     Rule()
                 }
