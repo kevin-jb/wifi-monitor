@@ -85,6 +85,8 @@ The instructions for the AI are inside the package, so you don't have to write a
 - A package never changes. Once you copy, export or save it, it's kept under its number. After new measurements, review a new one.
 - An AI can be wrong. It's asked to name the measurements behind each piece of advice. Click one to see what the package says, and check it before you buy or drill anything. The app marks IDs that aren't in the package.
 - If you press **I Fixed It** on an AI's fix, the app's own suggestion for the same problem is marked too.
+- After **I Fixed It**, press **Measure Again**. The app takes you to the spots that the fix is about and then says better, about the same or worse for each. If your Mac has just joined Wi-Fi, it tells you how long to wait first.
+- If the AI asks for a test, open its reply and start the test there.
 - A new reply from the same AI replaces its open fixes. What you fixed or dismissed stays, and every reply stays on the AI Analysis page until you delete it.
 - To leave out the names of rooms, spots and access points, turn on **Replace the names** in the review. They become "Room 1", "spot A" and "Access point A".
 

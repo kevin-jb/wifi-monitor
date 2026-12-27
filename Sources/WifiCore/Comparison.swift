@@ -16,11 +16,21 @@ public struct RoomComparison: Identifiable, Equatable, Sendable {
     /// Measuring twice in the same spot already differs by a few points.
     static let clearDifference = 8
 
+    static func usable(_ measurements: [RoomMeasurement], tests: Set<String>) -> [RoomMeasurement] {
+        measurements.filter { !$0.samples.isEmpty && $0.afterReconnect != true && !tests.contains($0.id.uuidString) }
+    }
+
+    /// The measurement of each spot that a change at `date` is compared with.
+    public static func before(_ date: Date, in data: SavedData) -> [UUID: RoomMeasurement] {
+        let places = Set(data.places.map(\.id)), earlier = usable(data.measurements, tests: data.tests).filter { $0.date < date && places.contains($0.spotID) }
+        return Dictionary(earlier.map { ($0.spotID, $0) }) { $0.date > $1.date ? $0 : $1 }
+    }
+
     /// The last usable measurement before `date` against the latest one since, for each spot in
     /// the order of rooms. Spots without both are left out. Right after reconnecting, the Mac has freshly picked
     /// an access point, so those measurements would credit the change with too much.
     public static func around(_ date: Date, rooms: [Room], measurements: [RoomMeasurement], tests: Set<String>) -> [RoomComparison] {
-        let usable = measurements.filter { !$0.samples.isEmpty && $0.afterReconnect != true && !tests.contains($0.id.uuidString) }
+        let usable = usable(measurements, tests: tests)
         let pairs = rooms.flatMap(\.places).compactMap { place -> (place: Place, before: RoomMeasurement, after: RoomMeasurement)? in
             let own = usable.filter { $0.spotID == place.id }
             guard let before = own.filter({ $0.date < date }).max(by: { $0.date < $1.date }),

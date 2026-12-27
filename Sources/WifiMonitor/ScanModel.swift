@@ -18,10 +18,12 @@ final class ScanModel {
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let analysis: AnalysisModel
+    @ObservationIgnored private let navigation: Navigation
 
-    init(app: AppModel, analysis: AnalysisModel) {
+    init(app: AppModel, analysis: AnalysisModel, navigation: Navigation) {
         self.app = app
         self.analysis = analysis
+        self.navigation = navigation
         if app.isDemo {
             scans = [DemoData.scan(app.saved, unifi: app.snapshot)]
             return
@@ -50,24 +52,57 @@ final class ScanModel {
 
     // MARK: Start and finish
 
-    func start(_ kind: HomeScan.Kind, speedTests: Set<UUID>) async {
+    /// With `only`, just these spots are measured.
+    func start(_ kind: HomeScan.Kind, speedTests: Set<UUID>, only: Set<UUID>? = nil, fix: Date? = nil) async {
         guard current == nil, !app.isDemo, !isReadingUniFi else { return }
         let warnings = warnings(), unifi = await readUniFi()
         let scan = HomeScan(number: analysis.nextScan(after: scans.map(\.number).max() ?? 0), kind: kind, rooms: app.saved.rooms, routerRoom: analysis.profile.routerRoom,
-                            speedTests: kind == .quick ? [] : speedTests, warnings: warnings, unifi: unifi)
+                            speedTests: kind == .quick ? [] : speedTests, only: only, warnings: warnings, unifi: unifi, fix: fix)
         chosen = nil
         scans.insert(scan, at: 0)
         save(scan)
     }
 
-    /// Steps that are left count as skipped. Opens the package made from the scan.
+    /// Measures the spots that a fix is about once more, to see whether it helped.
+    func recheck(_ spots: Set<UUID>, after fix: Date) async {
+        let recheck = HomeScan.recheck(spots, after: fix, in: app.saved)
+        await start(.recheck, speedTests: recheck.speedTests, only: recheck.spots, fix: fix)
+        show()
+    }
+
+    /// Measures what an AI asked for.
+    func measure(_ spots: Set<UUID>, speedTest: Bool) async {
+        await start(.recheck, speedTests: speedTest ? spots : [], only: spots)
+        show()
+    }
+
+    private func show() {
+        guard current != nil else { return }
+        analysis.closeReview()
+        analysis.opened = nil
+        isOpen = true
+        navigation.page = .analysis
+    }
+
+    /// When measuring makes sense again after the Mac joined Wi-Fi, which a fix can cause.
+    /// Only matters if the result is compared with an earlier one.
+    func waitEnds(at now: Date) -> Date? { current?.fix == nil ? nil : HomeScan.waitEnds(lastJoin: app.lastReconnect, now: now) }
+
+    /// Steps that are left count as skipped. Then shows what came of it.
     func finish() async {
         guard let id = current?.id, !app.isDemo, !isReadingUniFi else { return }
         let unifi = await readUniFi()
         change(id) { $0.finish(unifi: unifi) }
         isOpen = false
         chosen = nil
-        if let scan = scans.first(where: { $0.id == id }) { analysis.startReview(of: scan) }
+        guard let scan = scans.first(where: { $0.id == id }) else { return }
+        if scan.fix != nil {
+            navigation.suggestions = .fixed
+            navigation.page = .suggestions
+        } else {
+            // A few spots alone would tell an AI less than everything together.
+            analysis.startReview(of: scan.kind == .recheck ? nil : scan)
+        }
     }
 
     private func readUniFi() async -> UniFiSnapshot? {

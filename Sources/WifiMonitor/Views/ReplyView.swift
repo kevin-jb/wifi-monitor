@@ -237,12 +237,58 @@ struct ReplyView: View {
                 if index > 0 { Rule() }
                 PanelRow {
                     let place = test.place.map { AgentNames.names([$0], analysis.lookup(for: item))[0] }
-                    Text([test.test?.name ?? "Another test", place].compactMap { $0 }.joined(separator: ", ")).font(.strong)
-                    if !test.why.isEmpty { Text(test.why).foregroundStyle(.ink2) }
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text([test.test?.name ?? "Another test", place].compactMap { $0 }.joined(separator: ", ")).font(.strong)
+                            if !test.why.isEmpty { Text(test.why).foregroundStyle(.ink2) }
+                        }
+                        Spacer(minLength: 0)
+                        TestButton(request: test, spots: test.place.flatMap { analysis.lookup(for: item)?.spots($0) } ?? [])
+                    }
                 }
             }
         }
         .textSelection(.enabled)
+    }
+}
+
+/// Starts what the AI asked for.
+private struct TestButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(ScanModel.self) private var scan
+    @Environment(Navigation.self) private var navigation
+    var request: AgentReply.TestRequest
+    /// Empty if the AI named no place.
+    var spots: [UUID]
+
+    var body: some View {
+        Group {
+            switch request.test {
+            case .room, .speed:
+                Button(spots.isEmpty ? "Measure All Spots" : "Measure") {
+                    Task { await scan.measure(Set(spots.isEmpty ? model.saved.places.map(\.id) : spots), speedTest: request.test == .speed) }
+                }
+                .disabled(scan.current != nil || scan.isReadingUniFi || model.saved.rooms.isEmpty)
+                .help(scan.current.map { "Finish scan \($0.number) first" } ?? "The app shows you where to go")
+            case .walk: Button("Start") { record(.walk, on: .walk) }
+            case .drops: Button("Start") { record(.watch, on: .watch) }
+            case .unifi:
+                Button("Read Now") {
+                    Task {
+                        await model.refreshConsole()
+                        navigation.page = .unifi
+                    }
+                }
+            case nil: EmptyView()
+            }
+        }
+        .disabled(model.isBusy || model.isDemo)
+        .accessibilityHint(request.test?.name ?? "")
+    }
+
+    private func record(_ kind: Recording.Kind, on page: Page) {
+        navigation.page = page
+        model.startRecording(kind)
     }
 }
 

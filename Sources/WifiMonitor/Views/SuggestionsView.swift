@@ -13,7 +13,7 @@ struct SuggestionsView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(AnalysisModel.self) private var analysis
-    @ViewState private var shown = IssueState.Status.open
+    @Environment(Navigation.self) private var navigation
     @ViewState private var fixing: Fixing?
     /// Written when you press Export, because it reads whole recordings.
     @ViewState private var report: TextFile?
@@ -25,7 +25,10 @@ struct SuggestionsView: View {
     }
     private var nothingMeasured: Bool { model.summaries.isEmpty && latestRecordings.isEmpty }
 
+    private var shown: IssueState.Status { navigation.suggestions }
+
     var body: some View {
+        @Bindable var navigation = navigation
         let issues = model.issues.filter { $0.status == shown }, advice = analysis.advice(shown)
         PageBody {
             HStack(alignment: .top, spacing: 40) {
@@ -38,7 +41,7 @@ struct SuggestionsView: View {
                 }
                 .disabled(nothingMeasured)
             }
-            Segments(options: [(.open, title("Open", .open)), (.fixed, title("Fixed", .fixed)), (.dismissed, title("Dismissed", .dismissed))], selection: $shown)
+            Segments(options: [(.open, title("Open", .open)), (.fixed, title("Fixed", .fixed)), (.dismissed, title("Dismissed", .dismissed))], selection: $navigation.suggestions)
                 .accessibilityElement(children: .contain).accessibilityLabel("Show")
             if issues.isEmpty && advice.isEmpty { empty } else {
                 switch shown {
@@ -55,7 +58,13 @@ struct SuggestionsView: View {
                 }
             }
         }
-        .sheet(item: $fixing) { FixSheet(title: $0.title, together: $0.together, save: $0.save) }
+        .sheet(item: $fixing) { item in
+            FixSheet(title: item.title, together: item.together) { note in
+                item.save(note)
+                // Where you can measure again.
+                navigation.suggestions = .fixed
+            }
+        }
         .fileExporter(isPresented: $exporting, document: report,
                       contentType: TextFile.markdown, defaultFilename: "Wi-Fi report") { result in
             if case .failure(let error) = result { model.errorMessage = error.localizedDescription }

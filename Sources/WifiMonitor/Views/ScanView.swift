@@ -112,7 +112,7 @@ private struct ScanSetup: View {
     }
 }
 
-private struct ReadingUniFi: View {
+struct ReadingUniFi: View {
     var body: some View { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading UniFi…").foregroundStyle(.instrument) } }
 }
 
@@ -132,6 +132,7 @@ private struct RunningScan: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Scan \(scan.number)").pageTitle()
+                if scan.fix != nil { Text("Measures the spots again that your fix is about.").foregroundStyle(.ink2) }
                 Text("\(scan.steps.count - left) of \(Diagnosis.count(scan.steps.count, "step", "steps"))").font(.measured).foregroundStyle(.instrument)
             }
             Spacer(minLength: 0)
@@ -145,8 +146,8 @@ private struct RunningScan: View {
         .confirmationDialog("Finish scan \(scan.number)?", isPresented: $finishing) {
             Button("Finish") { Task { await guide.finish() } }
         } message: {
-            Text(left == 0 ? "You can't change it after that. Next, you see the package for an AI."
-                 : "\(Diagnosis.count(left, "step is", "steps are")) left and will count as skipped. You can't change the scan after that. Next, you see the package for an AI.")
+            Text((left == 0 ? "You can't change it after that." : "\(Diagnosis.count(left, "step is", "steps are")) left and will count as skipped. You can't change the scan after that.")
+                 + (scan.fix == nil ? " Next, you see the package for an AI." : " Next, you see your rooms before and after the fix."))
         }
         if canResume {
             if let step = guide.step {
@@ -164,7 +165,7 @@ private struct RunningScan: View {
                 StepRow(step: step, isNow: canResume && step.task == guide.step?.task, canChoose: canResume)
             }
         }
-        AttachRow(scan: scan)
+        if scan.kind != .recheck { AttachRow(scan: scan) }
         Button("Delete Scan…") { deleting = true }.buttonStyle(.consoleLink).disabled(model.isBusy || guide.isReadingUniFi)
             .confirmationDialog("Delete scan \(scan.number)?", isPresented: $deleting) {
                 Button("Delete", role: .destructive) { guide.delete(scan) }
@@ -180,25 +181,33 @@ private struct StepPanel: View {
 
     var body: some View {
         switch step.task {
-        case .spot(let id, let speedTest): if let place = model.saved.places.first(where: { $0.id == id }) { spot(place, speedTest: speedTest) }
+        case .spot(let id, let speedTest):
+            if let place = model.saved.places.first(where: { $0.id == id }) {
+                TimelineView(.periodic(from: .now, by: 1)) { spot(place, speedTest: speedTest, waitEnds: scan.waitEnds(at: $0.date), now: $0.date) }
+            }
         case .walk: walk
         }
     }
 
-    private func spot(_ place: Place, speedTest: Bool) -> some View {
+    private func spot(_ place: Place, speedTest: Bool, waitEnds: Date?, now: Date) -> some View {
         let stage = model.measuring?.place.id == place.id ? model.measuring?.stage : nil
         return Panel {
             PanelHeader(title: "Go to \(place.name)")
             PanelRow {
                 Text("Put your Mac where you'd normally use it, then press Measure and leave it there for \(speedTest ? "about a minute" : "about 20 seconds").").foregroundStyle(.ink2)
                 failure
+                if stage == nil, let waitEnds {
+                    let seconds = Int(waitEnds.timeIntervalSince(now).rounded(.up))
+                    Notice(text: "Your Mac has just joined Wi-Fi, so a measurement couldn't be compared with the one before your fix. You can measure in \(seconds / 60):\(String(format: "%02d", seconds % 60)).",
+                           symbol: "timer", tint: .instrument)
+                }
                 HStack(spacing: 12) {
                     if let stage {
                         ProgressView().controlSize(.small)
                         Text(stage.rawValue + "…").foregroundStyle(.instrument)
                         Button("Cancel") { model.cancelMeasuring() }.keyboardShortcut(.cancelAction)
                     } else {
-                        Button("Measure") { scan.measure(step) }.buttonStyle(.consolePrimary).keyboardShortcut(.defaultAction).disabled(isBlocked)
+                        Button("Measure") { scan.measure(step) }.buttonStyle(.consolePrimary).keyboardShortcut(.defaultAction).disabled(isBlocked || waitEnds != nil)
                         skip
                         busy
                     }
@@ -318,14 +327,14 @@ struct ScanPanel: View {
                 Rule()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 16) {
-                        Text("Scan \(item.number)").font(.strong)
+                        Text("Scan \(item.number)" + (item.kind != .recheck ? "" : item.fix == nil ? ", for an AI" : ", after a fix")).font(.strong)
                         Stamp(item.started.formatted(date: .abbreviated, time: .shortened))
                         Text(done(item)).font(.label).foregroundStyle(.muted)
                         Spacer()
-                        Button("Review Package") { analysis.startReview(of: item) }.disabled(analysis.problem != nil).accessibilityLabel("Review a package from scan \(item.number)")
+                        if item.kind != .recheck { Button("Review Package") { analysis.startReview(of: item) }.disabled(analysis.problem != nil).accessibilityLabel("Review a package from scan \(item.number)") }
                         Button("Delete…") { deleting = item }.accessibilityLabel("Delete scan \(item.number)")
                     }
-                    AttachRow(scan: item)
+                    if item.kind != .recheck { AttachRow(scan: item) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             }

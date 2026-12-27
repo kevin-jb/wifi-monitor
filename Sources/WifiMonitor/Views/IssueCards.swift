@@ -75,7 +75,7 @@ struct FixedIssueCard: View {
             if let fix = issue.fixes.last {
                 FixNote(note: fix.note, date: fix.date)
                 Rule()
-                FixOutcome(date: fix.date)
+                FixOutcome(date: fix.date, about: Set(issue.finding.spotIDs))
             }
             Button("Not Fixed After All") { analysis.reopen(issue) }.padding(.horizontal, 16).padding(.vertical, 10)
         }
@@ -105,19 +105,23 @@ struct FixNote: View {
     }
 }
 
-/// Every room before and after a fix.
+/// Every room before and after a fix, and a button to measure what's missing.
 struct FixOutcome: View {
     @Environment(AppModel.self) private var model
+    @Environment(ScanModel.self) private var scan
     var date: Date
+    /// The spots it should help. Empty if that isn't known.
+    var about: Set<UUID>
 
     @ViewBuilder var body: some View {
         let rooms = model.saved.rooms
         let compared = RoomComparison.around(date, rooms: rooms, measurements: model.saved.measurements, tests: model.saved.tests)
         let real = model.saved.measurements.filter { !$0.samples.isEmpty && !model.isTest($0.id.uuidString) }
-        // The same ones that `RoomComparison` leaves out.
-        let usable = real.filter { $0.afterReconnect != true }
-        let before = Set(usable.filter { $0.date < date }.map(\.spotID))
-        let missing = model.saved.places.filter { room in before.contains(room.id) && !compared.contains { $0.id == room.id } }
+        let before = RoomComparison.before(date, in: model.saved)
+        let missing = model.saved.places.filter { room in before[room.id] != nil && !compared.contains { $0.id == room.id } }
+        // First the ones it's about, then the rest.
+        let affected = HomeScan.recheck(about, after: date, in: model.saved).spots
+        let next = missing.contains { affected.contains($0.id) } ? missing.filter { affected.contains($0.id) } : missing
         let tooSoon = missing.contains { room in real.contains { $0.spotID == room.id && $0.date > date } }
         if !compared.isEmpty {
             ComparisonTable(rooms: compared)
@@ -127,12 +131,16 @@ struct FixOutcome: View {
             PanelRow {
                 if before.isEmpty {
                     Notice(text: "There's nothing to compare with, because no room was measured before this fix.")
-                } else if compared.isEmpty {
-                    Notice(text: "Measure your rooms again to see whether it helped.")
                 } else {
-                    Notice(text: "Measure again to compare too: \(missing.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))).")
+                    let names = next.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+                    Notice(text: compared.isEmpty ? "Measure \(names) again to see whether it helped." : "Measure again to compare too: \(names).")
+                    HStack(spacing: 12) {
+                        Button("Measure Again") { Task { await scan.recheck(Set(next.map(\.id)), after: date) } }
+                            .disabled(model.isBusy || model.isDemo || scan.current != nil || scan.isReadingUniFi)
+                        if scan.isReadingUniFi { ReadingUniFi() } else if let current = scan.current { Text("Finish scan \(current.number) first.").foregroundStyle(.muted) }
+                    }
                 }
-                if tooSoon { Notice(text: "Measurements made just after your Mac joined Wi-Fi aren't compared.") }
+                if tooSoon { Notice(text: "Measurements made within 10 minutes after your Mac joined Wi-Fi aren't compared. Measure Again tells you when you can start.") }
             }
             Rule()
         }
