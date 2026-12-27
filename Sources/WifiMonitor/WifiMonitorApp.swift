@@ -1,7 +1,15 @@
 import SwiftUI
 import WifiCore
 
-@main
+@main @MainActor
+enum Main {
+    static func main() {
+        guard CommandLine.arguments.contains("--check-unifi") else { return WifiMonitorApp.main() }
+        Task { exit(await UniFiCheck.run()) }
+        RunLoop.main.run()
+    }
+}
+
 struct WifiMonitorApp: App {
     @ViewState private var model: AppModel
     @ViewState private var analysis: AnalysisModel

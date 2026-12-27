@@ -16,6 +16,29 @@ private final class FakeConsole: ReadOnlyTransport, @unchecked Sendable {
 }
 
 final class UniFiTests: XCTestCase {
+    func testTheCheckTellsNamesOfFieldsAndNothingElse() async throws {
+        let c = console()
+        c.answers["integration/v1/sites/S/wifi/broadcasts"] = page(#"{"id":"W-SECRETID","name":"SECRETNET","enabled":true}"#)
+        c.answers["integration/v1/sites/S/wifi/broadcasts/W-SECRETID"] = (200, #"{"name":"SECRETNET","bssTransitionEnabled":false,"securityConfiguration":{"passphrase":"SECRETPASS","type":"WPA2_PERSONAL"}}"#)
+        c.answers["api/s/default/stat/sta"] = (200, #"{"data":[{"hostname":"SECRETPHONE","ip":"203.0.113.9","mac":"5e:c2:e7:00:10:02","dev_cat":44,"signal":-61}]}"#)
+        c.answers["api/s/default/rest/wlanconf"] = (403, "")
+        let text = try await UniFiClient(address: "192.168.1.1", apiKey: "SECRETKEY", transport: c).check()
+        for secret in ["SECRET", "203.0", "5e:c2", "192.168", "WPA2", "sites/S"] { XCTAssertFalse(text.contains(secret), secret) }
+        for line in ["securityConfiguration.passphrase: text", "bssTransitionEnabled: on or off (off)", "data[].dev_cat: number (44)", "data[].signal: number", "Older Wi-Fi settings, rest/wlanconf\n  Refused: error 401 or 403", "Older device list, stat/device"] {
+            XCTAssertTrue(text.contains(line), line)
+        }
+    }
+
+    func testTheCheckStopsIfTheKeyIsRejected() async throws {
+        let c = FakeConsole()
+        c.answers["integration/v1/sites"] = (401, "")
+        do {
+            _ = try await UniFiClient(address: "192.168.1.1", apiKey: "K", transport: c).check()
+            XCTFail("It has to stop")
+        } catch { XCTAssertEqual(error as? UniFiError, .unauthorized) }
+        XCTAssertEqual(c.requested.count, 1)
+    }
+
     private func page(_ items: String, total: Int = 1) -> (Int, String) {
         (200, #"{"offset":0,"limit":100,"count":1,"totalCount":\#(total),"data":[\#(items)]}"#)
     }
