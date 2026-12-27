@@ -44,7 +44,7 @@ jobs:
       - name: Open every page and take screenshots
         run: |
           mkdir shots
-          for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions UniFi; do
+          for page in Live Rooms "Walk Test" "Drop Monitor" Suggestions "AI Analysis" UniFi; do
             "build/WiFi Monitor.app/Contents/MacOS/WifiMonitor" --demo -page "$page" &
             pid=$!
             sleep 6
