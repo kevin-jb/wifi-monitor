@@ -58,8 +58,9 @@ final class AppModel {
     /// Nil until UniFi says, and always for a local key.
     private(set) var keyCanWrite: Bool?
 
-    @ObservationIgnored private let store: Store
-    @ObservationIgnored private var canSave = true
+    @ObservationIgnored let store: Store
+    /// False if the saved rooms couldn't be read.
+    @ObservationIgnored private(set) var canSave = true
     @ObservationIgnored private var started = false
     /// False until UniFi has answered or failed, because it names the access points that
     /// findings are about.
@@ -93,7 +94,7 @@ final class AppModel {
         } else {
             do { saved = try store.load() } catch {
                 canSave = false
-                errorMessage = "Your saved rooms couldn't be read, so nothing will be saved this time, to protect the file. It's in \(support.path)/WiFi Monitor/data.json."
+                errorMessage = "Your saved rooms couldn't be read, so nothing will be saved this time, to protect the file. It's in \(store.path)/data.json."
             }
             Task { await loadRecordings() }
         }

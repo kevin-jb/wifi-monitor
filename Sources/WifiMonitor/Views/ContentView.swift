@@ -2,7 +2,7 @@ import SwiftUI
 import WifiCore
 
 enum Page: String, CaseIterable, Identifiable {
-    case live = "Live", rooms = "Rooms", walk = "Walk Test", watch = "Drop Monitor", suggestions = "Suggestions", unifi = "UniFi"
+    case live = "Live", rooms = "Rooms", walk = "Walk Test", watch = "Drop Monitor", suggestions = "Suggestions", analysis = "AI Analysis", unifi = "UniFi"
 
     // The sidebar selects by id, so this must match the selection type.
     var id: Self { self }
@@ -13,6 +13,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .walk: "figure.walk"
         case .watch: "waveform.path.ecg"
         case .suggestions: "lightbulb"
+        case .analysis: "text.magnifyingglass"
         case .unifi: "wifi.router"
         }
     }
@@ -20,6 +21,7 @@ enum Page: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AnalysisModel.self) private var analysis
     // "-page Rooms" on the command line opens a page directly, for screenshots.
     @ViewState private var page: Page? = UserDefaults.standard.string(forKey: "page").flatMap(Page.init) ?? .live
 
@@ -47,6 +49,7 @@ struct ContentView: View {
                 case .walk: RecordingPage(kind: .walk).id(Page.walk)
                 case .watch: RecordingPage(kind: .watch).id(Page.watch)
                 case .suggestions: SuggestionsView()
+                case .analysis: AnalysisView()
                 case .unifi: UniFiView()
                 }
             }
@@ -58,6 +61,7 @@ struct ContentView: View {
         .buttonStyle(.console).toggleStyle(ConsoleCheckboxStyle())
         .navigationTitle((page ?? .live).rawValue)
         .task { await model.start() }
+        .onChange(of: model.saved.rooms.map(\.id)) { analysis.roomsChanged() }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") {}
         } message: { Text(model.errorMessage ?? "") }

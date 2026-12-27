@@ -40,6 +40,7 @@ public struct Store: Sendable {
     let folder: URL
 
     public init(folder: URL) { self.folder = folder }
+    public var path: String { folder.path }
 
     private var dataFile: URL { folder.appendingPathComponent("data.json") }
     private var recordingsFolder: URL { folder.appendingPathComponent("recordings") }
@@ -64,6 +65,20 @@ public struct Store: Sendable {
     }
 
     public func save(_ data: SavedData) throws { try write(data, to: dataFile) }
+
+    private var homeFile: URL { folder.appendingPathComponent("home.json") }
+
+    /// Throws like `load`.
+    public func loadHome() throws -> HomeFile {
+        guard FileManager.default.fileExists(atPath: homeFile.path) else { return HomeFile() }
+        return try JSONDecoder().decode(HomeFile.self, from: Data(contentsOf: homeFile))
+    }
+
+    /// Never replaces a file it can't read.
+    public func save(_ home: HomeFile) throws {
+        _ = try loadHome()
+        try write(home, to: homeFile)
+    }
 
     /// Newest first. Unreadable recordings are left on disk and skipped.
     public func loadRecordings() -> [Recording] {
