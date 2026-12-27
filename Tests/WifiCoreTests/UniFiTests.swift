@@ -1,7 +1,7 @@
 import XCTest
 @testable import WifiCore
 
-private final class FakeConsole: ReadOnlyTransport, @unchecked Sendable {
+final class FakeConsole: ReadOnlyTransport, @unchecked Sendable {
     var answers: [String: (Int, String)] = [:]
     private(set) var requested: [URL] = []
     private(set) var keys: Set<String> = []
@@ -12,6 +12,23 @@ private final class FakeConsole: ReadOnlyTransport, @unchecked Sendable {
         let path = url.host == "api.ui.com" ? url.path : url.path.replacingOccurrences(of: "/proxy/network/", with: "")
         let (status, body) = answers[path + (url.query.map { "?" + $0 } ?? "")] ?? answers[path] ?? (404, "")
         return (status, Data(body.utf8))
+    }
+
+    static func page(_ items: String, total: Int = 1) -> (Int, String) {
+        (200, #"{"offset":0,"limit":100,"count":1,"totalCount":\#(total),"data":[\#(items)]}"#)
+    }
+
+    /// With one access point and this Mac.
+    static func home() -> FakeConsole {
+        let c = FakeConsole()
+        c.answers["integration/v1/sites"] = page(#"{"id":"S","internalReference":"default","name":"Home"}"#)
+        c.answers["integration/v1/sites/S/devices"] = page(
+            #"{"id":"A","name":"Loft","model":"U7","macAddress":"AA:BB:CC:DD:EE:00","state":"ONLINE","features":["accessPoint"],"interfaces":["radios"]},"#
+            + #"{"id":"W","name":"Switch","macAddress":"11:22:33:44:55:66","state":"ONLINE","features":["switching"],"interfaces":["ports"]}"#, total: 2)
+        c.answers["integration/v1/sites/S/devices/A"] = (200, #"{"interfaces":{"radios":[{"frequencyGHz":2.4,"channel":1,"channelWidthMHz":20},{"frequencyGHz":"5","channel":36,"channelWidthMHz":80}]}}"#)
+        c.answers["integration/v1/sites/S/devices/A/statistics/latest"] = (200, #"{"interfaces":{"radios":[{"frequencyGHz":5,"txRetriesPct":12.5}]}}"#)
+        c.answers["integration/v1/sites/S/clients"] = page(#"{"type":"WIRELESS","ipAddress":"192.168.1.50","uplinkDeviceId":"A"}"#)
+        return c
     }
 }
 
@@ -39,21 +56,8 @@ final class UniFiTests: XCTestCase {
         XCTAssertEqual(c.requested.count, 1)
     }
 
-    private func page(_ items: String, total: Int = 1) -> (Int, String) {
-        (200, #"{"offset":0,"limit":100,"count":1,"totalCount":\#(total),"data":[\#(items)]}"#)
-    }
-
-    private func console() -> FakeConsole {
-        let c = FakeConsole()
-        c.answers["integration/v1/sites"] = page(#"{"id":"S","internalReference":"default","name":"Home"}"#)
-        c.answers["integration/v1/sites/S/devices"] = page(
-            #"{"id":"A","name":"Loft","model":"U7","macAddress":"AA:BB:CC:DD:EE:00","state":"ONLINE","features":["accessPoint"],"interfaces":["radios"]},"#
-            + #"{"id":"W","name":"Switch","macAddress":"11:22:33:44:55:66","state":"ONLINE","features":["switching"],"interfaces":["ports"]}"#, total: 2)
-        c.answers["integration/v1/sites/S/devices/A"] = (200, #"{"interfaces":{"radios":[{"frequencyGHz":2.4,"channel":1,"channelWidthMHz":20},{"frequencyGHz":"5","channel":36,"channelWidthMHz":80}]}}"#)
-        c.answers["integration/v1/sites/S/devices/A/statistics/latest"] = (200, #"{"interfaces":{"radios":[{"frequencyGHz":5,"txRetriesPct":12.5}]}}"#)
-        c.answers["integration/v1/sites/S/clients"] = page(#"{"type":"WIRELESS","ipAddress":"192.168.1.50","uplinkDeviceId":"A"}"#)
-        return c
-    }
+    private func page(_ items: String, total: Int = 1) -> (Int, String) { FakeConsole.page(items, total: total) }
+    private func console() -> FakeConsole { .home() }
 
     func testOfficialAPIAlone() async throws {
         let c = console()

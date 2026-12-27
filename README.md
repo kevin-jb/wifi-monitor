@@ -104,6 +104,7 @@ Each needs its own kind of key. To switch, disconnect first.
 - **Read-only:** the app's connection to UniFi can only send `GET` requests, so it can't change anything. The key may be able to. A local key has the rights of the admin who created it. **Read Only** on a cloud key covers Ubiquiti's Site Manager, but Ubiquiti says the connector to your console [has no read-only mode](https://developer.ui.com/site-manager/v1.0.0/openapi.json). The app asks UniFi and warns you if the key can make changes.
 - **Where the key goes:** your Mac's keychain, and over HTTPS only to `api.ui.com` or to your console, depending on which you chose.
 - **What you get:** access point names, channels, retry rates and which access point your Mac is on come from Ubiquiti's official API. Airtime use, transmit power and mesh status come from older endpoints that Ubiquiti doesn't document for API keys. If your console refuses them, the app says so and carries on without them.
+- **What a guided scan also reads, when it starts:** for each of your Wi-Fi networks, its bands, security type, Fast Roaming, BSS Transition and Band Steering. For each other device on Wi-Fi, its type, band, access point and signal. UniFi sends the Wi-Fi password and the devices' names along with that. The app drops them at once and never saves them. An AI doesn't see your networks' names either, only IDs such as `network-1`. Click an ID in the app to see which network it is.
 
 ## How results are judged
 

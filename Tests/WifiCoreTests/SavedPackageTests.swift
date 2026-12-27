@@ -56,7 +56,7 @@ final class SavedPackageTests: XCTestCase {
 
     func testKindsThatWereNotInTheLastOne() throws {
         let first = try make(1) { $0.unifi = []; $0.home = HomeProfile() }, second = try make(2)
-        XCTAssertEqual(first.newKinds(in: second.draft.package), ["home", "limits", "problems", "UniFi readings"])
+        XCTAssertEqual(first.newKinds(in: second.draft.package), ["home", "limits", "problems", "UniFi readings", "Wi-Fi settings", "other devices"])
         XCTAssertEqual(second.newKinds(in: first.draft.package), [])
     }
 }

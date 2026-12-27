@@ -11,6 +11,10 @@ public struct AccessPoint: Codable, Equatable, Identifiable, Sendable {
         public var powerMode: String?
         public var utilizationPercent: Double?
         public var clientCount: Int?
+        public var minimumRSSI: MinimumRSSI?
+
+        /// Below it, the access point sends a device away.
+        public enum MinimumRSSI: Codable, Equatable, Sendable { case off, dBm(Int) }
 
         public init(band: Band, channel: Int? = nil, widthMHz: Int? = nil, retriesPercent: Double? = nil,
                     txPowerDBm: Int? = nil, powerMode: String? = nil, utilizationPercent: Double? = nil, clientCount: Int? = nil) {
@@ -62,6 +66,46 @@ public struct UniFiSnapshot: Codable, Equatable, Sendable {
     /// How strongly the access point hears this Mac. Often weaker than the reverse.
     public var thisMacSignalAtAP: Int?
     public var hasExtendedStats: Bool
+    // Only read when a scan starts. Nil if it wasn't, or if UniFi refused.
+    public var networks: [Network]?
+    public var devices: [Device]?
+    /// What UniFi didn't send. Nil if an earlier version read this.
+    public var refused: [Refusal]?
+
+    /// One of your Wi-Fi networks. UniFi sends its password along, and that isn't kept.
+    public struct Network: Codable, Equatable, Sendable {
+        /// For showing you which one it is. It never leaves this Mac.
+        public var name: String
+        public var isOn: Bool?
+        public var isForSmartHome: Bool?
+        public var bands: [Band]?
+        public var security: String?
+        public var fastRoaming: Bool?
+        public var bssTransition: Bool?
+        public var bandSteering: Bool?
+    }
+
+    /// Another device on Wi-Fi. Its name isn't kept, because it often holds a person's.
+    public struct Device: Codable, Equatable, Sendable {
+        /// Such as "Smartphone". Nil if UniFi has no name for it.
+        public var type: String?
+        public var band: Band?
+        public var accessPointID: String?
+        /// How strongly the access point hears it.
+        public var signalDBm: Int?
+    }
+
+    public struct Refusal: Codable, Equatable, Sendable {
+        public enum What: String, Codable, Sendable { case channels, retries, thisMac, power, networks, signals, types }
+        public var what: What
+        /// Such as "error 404".
+        public var reason: String
+
+        init(_ what: What, _ reason: String) {
+            self.what = what
+            self.reason = reason
+        }
+    }
 
     public init(date: Date, siteName: String, accessPoints: [AccessPoint], thisMacAccessPointID: String? = nil,
                 thisMacSignalAtAP: Int? = nil, hasExtendedStats: Bool = false) {
@@ -71,6 +115,10 @@ public struct UniFiSnapshot: Codable, Equatable, Sendable {
         self.thisMacAccessPointID = thisMacAccessPointID
         self.thisMacSignalAtAP = thisMacSignalAtAP
         self.hasExtendedStats = hasExtendedStats
+    }
+
+    fileprivate func id(ofAccessPoint mac: JSONValue) -> String? {
+        mac.string.flatMap(MACAddress.normalize).flatMap { mac in accessPoints.first { $0.mac == mac }?.id }
     }
 
     /// The cloud answers from any network, and away from home another device can have this
@@ -187,7 +235,12 @@ public struct UniFiClient: Sendable {
         return url
     }
 
-    public func snapshot(localIP: String?, now: Date = Date()) async throws -> UniFiSnapshot {
+    /// `full` also reads Wi-Fi settings and other devices.
+    public func snapshot(localIP: String?, full: Bool = false, now: Date = Date()) async throws -> UniFiSnapshot {
+        var refused: [UniFiSnapshot.Refusal] = []
+        func note(_ what: UniFiSnapshot.Refusal.What, _ error: Error) {
+            if !refused.contains(where: { $0.what == what }) { refused.append(.init(what, Self.refusal(error))) }
+        }
         let sites = try await list("sites")
         guard let site = sites.first(where: { $0["internalReference"].string == "default" }) ?? sites.first,
               let siteID = site["id"].string
@@ -199,11 +252,14 @@ public struct UniFiClient: Sendable {
                   device["features"].names.contains("accessPoint") || device["interfaces"].names.contains("radios")
             else { continue }
             let path = "sites/\(siteID)/devices/\(id)"
+            var details = JSONValue.null, stats = JSONValue.null
             // Offline devices and older versions may not answer these.
-            let details = try? await get(path)
-            var stats = try? await get(path + "/statistics/latest")
-            if stats == nil { stats = try? await get(path + "/statistics") }
-            accessPoints.append(Self.accessPoint(id: id, device: device, details: details ?? .null, stats: stats ?? .null))
+            let isOnline = device["state"].string?.uppercased() != "OFFLINE"
+            do { details = try await get(path) } catch { if isOnline { note(.channels, error) } }
+            do { stats = try await get(path + "/statistics/latest") } catch {
+                if let older = try? await get(path + "/statistics") { stats = older } else if isOnline { note(.retries, error) }
+            }
+            accessPoints.append(Self.accessPoint(id: id, device: device, details: details, stats: stats))
         }
 
         // Names tell access points apart, but UniFi names new ones after their model.
@@ -213,11 +269,77 @@ public struct UniFiClient: Sendable {
         }
 
         var snapshot = UniFiSnapshot(date: now, siteName: site["name"].string ?? "UniFi", accessPoints: accessPoints)
-        if let localIP, let clients = try? await list("sites/\(siteID)/clients") {
-            snapshot.thisMacAccessPointID = clients.first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string
+        if let localIP {
+            do { snapshot.thisMacAccessPointID = try await list("sites/\(siteID)/clients").first { $0["ipAddress"].string == localIP }?["uplinkDeviceId"].string } catch { note(.thisMac, error) }
         }
-        await addExtendedStats(to: &snapshot, site: site["internalReference"].string ?? "default", localIP: localIP)
+        if full {
+            let path = "sites/\(siteID)/wifi/broadcasts"
+            do {
+                var networks: [UniFiSnapshot.Network] = []
+                for network in try await list(path).prefix(Self.networkLimit) {
+                    var details = JSONValue.null
+                    if let id = network["id"].string { do { details = try await get(path + "/" + id) } catch { note(.networks, error) } }
+                    networks.append(Self.network(network, details: details))
+                }
+                snapshot.networks = networks
+            } catch { note(.networks, error) }
+        }
+
+        // Airtime use, transmit power, BSSIDs and the signal of devices exist only in the older
+        // endpoints. Ubiquiti doesn't document API keys for them, so failure is expected on some
+        // consoles and leaves the snapshot as it was.
+        let older = "proxy/network/api/s/" + (site["internalReference"].string?.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default")
+        do { snapshot.hasExtendedStats = Self.mergeExtended(try await request(older + "/stat/device")["data"].array, into: &snapshot) } catch { note(.power, error) }
+        if full || localIP != nil && snapshot.hasExtendedStats {
+            do {
+                let clients = try await request(older + "/stat/sta")["data"].array
+                if let localIP, let me = clients.first(where: { $0["ip"].string == localIP }) {
+                    snapshot.thisMacSignalAtAP = me["signal"].int
+                    snapshot.thisMacAccessPointID = snapshot.thisMacAccessPointID ?? snapshot.id(ofAccessPoint: me["ap_mac"])
+                }
+                if full {
+                    var types: [Int: String] = [:]
+                    do { types = try await deviceTypes() } catch { note(.types, error) }
+                    snapshot.devices = clients.filter { ($0["ip"].string == nil || $0["ip"].string != localIP) && $0["is_wired"].bool != true && $0["ap_mac"].string != nil }.map {
+                        .init(type: $0["dev_cat"].int.flatMap { types[$0] }, band: Self.band(code: $0["radio"].string), accessPointID: snapshot.id(ofAccessPoint: $0["ap_mac"]), signalDBm: $0["signal"].int)
+                    }
+                }
+            } catch { note(.signals, error) }
+        }
+        snapshot.refused = refused
         return snapshot
+    }
+
+    /// Far more than a home has. Each takes a request.
+    private static let networkLimit = 20
+
+    /// Picks single fields, because the password is in there too.
+    private static func network(_ listed: JSONValue, details: JSONValue) -> UniFiSnapshot.Network {
+        func field(_ name: String) -> JSONValue { if case .null = details[name] { listed[name] } else { details[name] } }
+        let security = field("securityConfiguration"), bands = field("broadcastingFrequenciesGHz").array.compactMap { band(gigahertz: $0.double) }
+        let roaming = [security["fastRoamingEnabled"].bool, security["wpa3FastRoamingEnabled"].bool].compactMap { $0 }
+        return .init(name: field("name").string ?? "", isOn: field("enabled").bool, isForSmartHome: field("type").string.map { $0 == "IOT_OPTIMIZED" }, bands: bands.isEmpty ? nil : bands,
+                     security: security["type"].string.flatMap { securityTypes[$0] }, fastRoaming: roaming.isEmpty ? nil : roaming.contains(true),
+                     bssTransition: field("bssTransitionEnabled").bool, bandSteering: field("bandSteeringEnabled").bool)
+    }
+
+    private static let securityTypes = [
+        "OPEN": "open", "WPA2_PERSONAL": "WPA2 Personal", "WPA3_PERSONAL": "WPA3 Personal", "WPA2_WPA3_PERSONAL": "WPA2 or WPA3, Personal",
+        "WPA2_ENTERPRISE": "WPA2 Enterprise", "WPA3_ENTERPRISE": "WPA3 Enterprise", "WPA2_WPA3_ENTERPRISE": "WPA2 or WPA3, Enterprise",
+    ]
+
+    /// UniFi numbers the types of devices, and only the console's own list says what the
+    /// numbers mean.
+    private func deviceTypes() async throws -> [Int: String] {
+        guard case .object(let types) = try await request("proxy/network/v2/api/fingerprint_devices/0")["dev_type_ids"] else { throw UniFiError.unexpectedResponse }
+        var names: [Int: String] = [:]
+        for (number, name) in types {
+            // Plain words only, so that nothing else can get in here.
+            guard let number = Int(number), let name = name.string, name.count <= 40, name.contains(where: \.isLetter),
+                  name.unicodeScalars.allSatisfy({ $0.value < 128 && ($0.properties.isAlphabetic || " /&-,()".unicodeScalars.contains($0)) }) else { continue }
+            names[number] = name
+        }
+        return names
     }
 
     static func accessPoint(id: String, device: JSONValue, details: JSONValue, stats: JSONValue) -> AccessPoint {
@@ -239,25 +361,6 @@ public struct UniFiClient: Sendable {
             firmwareUpdatable: device["firmwareUpdatable"].bool ?? false,
             radios: radios
         )
-    }
-
-    /// Airtime use, transmit power and BSSIDs exist only in the older endpoints.
-    /// Ubiquiti doesn't document API keys for them, so failure is expected on some
-    /// consoles and leaves the snapshot as it was.
-    private func addExtendedStats(to snapshot: inout UniFiSnapshot, site: String, localIP: String?) async {
-        guard let safeSite = site.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
-              let devices = try? await request("proxy/network/api/s/\(safeSite)/stat/device")["data"].array,
-              !devices.isEmpty
-        else { return }
-        snapshot.hasExtendedStats = Self.mergeExtended(devices, into: &snapshot)
-
-        guard let localIP, let clients = try? await request("proxy/network/api/s/\(safeSite)/stat/sta")["data"].array,
-              let me = clients.first(where: { $0["ip"].string == localIP })
-        else { return }
-        snapshot.thisMacSignalAtAP = me["signal"].int
-        if snapshot.thisMacAccessPointID == nil, let apMAC = me["ap_mac"].string.flatMap(MACAddress.normalize) {
-            snapshot.thisMacAccessPointID = snapshot.accessPoints.first { $0.mac == apMAC }?.id
-        }
     }
 
     static func mergeExtended(_ devices: [JSONValue], into snapshot: inout UniFiSnapshot) -> Bool {
@@ -283,6 +386,7 @@ public struct UniFiClient: Sendable {
                     } else {
                         ap.radios[r].powerMode = entry["tx_power_mode"].string
                         ap.radios[r].widthMHz = ap.radios[r].widthMHz ?? entry["ht"].int
+                        ap.radios[r].minimumRSSI = entry["min_rssi_enabled"].bool.flatMap { $0 ? entry["min_rssi"].int.map { .dBm($0) } : .off }
                     }
                 }
             }
@@ -344,8 +448,14 @@ public struct UniFiClient: Sendable {
         let networks = ids(await add("Wi-Fi networks", "sites/…/wifi/broadcasts", [official + "wifi/broadcasts"]))
         _ = await add("Settings of each Wi-Fi network", "wifi/broadcasts/…", networks.map { official + "wifi/broadcasts/" + $0 })
         _ = await add("Older device list", "stat/device", [older + "stat/device"])
-        _ = await add("Older list of connected devices", "stat/sta", [older + "stat/sta"])
+        let clients = await add("Older list of connected devices", "stat/sta", [older + "stat/sta"])
         _ = await add("Older Wi-Fi settings", "rest/wlanconf", [older + "rest/wlanconf"])
+        // Its numbers would fill pages, so only what the app makes of them.
+        lines += ["", "Names of device types, v2/api/fingerprint_devices/0"]
+        do {
+            let types = try await deviceTypes(), used = Set(clients.flatMap { $0["data"].array }.compactMap { $0["dev_cat"].int }), unnamed = used.filter { types[$0] == nil }.sorted()
+            lines += ["  \(types.count) names", "  In use without a name: " + (unnamed.isEmpty ? "none" : unnamed.map(String.init).joined(separator: ", "))]
+        } catch { lines.append("  Refused: " + Self.refusal(error)) }
         return lines.dropFirst().joined(separator: "\n")
     }
 
@@ -357,7 +467,7 @@ public struct UniFiClient: Sendable {
         case .notFound: "error 404"
         case .cloudBusy: "too many requests"
         case .cloudCannotReachConsole: "the console can't be reached"
-        case .unexpectedResponse: "the answer isn't JSON"
+        case .unexpectedResponse: "the answer isn't as expected"
         default: "no answer"
         }
     }

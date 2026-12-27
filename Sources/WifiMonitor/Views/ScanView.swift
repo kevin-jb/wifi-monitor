@@ -38,6 +38,10 @@ private struct ScanSetup: View {
             PanelRow {
                 Text(description).foregroundStyle(.ink2).lineSpacing(4).frame(maxWidth: 720, alignment: .leading)
                 if kind == .full { Notice(text: "Each speed test can use several hundred megabytes, which counts if your internet plan has a limit.", symbol: "arrow.down.circle", tint: .person) }
+                if model.console != .off {
+                    Notice(text: "When it starts, the scan also reads from UniFi: the settings of your Wi-Fi networks, and type, band and signal of your other devices. It keeps no passwords and no device names.",
+                           symbol: "lock", tint: .instrument)
+                }
             }
         }
         if analysis.profile.routerRoom == nil, model.saved.rooms.count > 1 {

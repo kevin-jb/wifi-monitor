@@ -6,7 +6,27 @@ public enum DemoData {
     static let hallway5 = "02:00:00:00:10:02", hallway2 = "02:00:00:00:10:01"
     static let office5 = "02:00:00:00:20:02"
 
-    public static let snapshot = UniFiSnapshot(
+    /// As read when a scan starts.
+    public static let snapshot: UniFiSnapshot = {
+        var snapshot = basics
+        snapshot.networks = [
+            .init(name: ssid, isOn: true, isForSmartHome: false, bands: [.ghz2, .ghz5], security: "WPA2 or WPA3, Personal", fastRoaming: false, bssTransition: false, bandSteering: false),
+            .init(name: ssid + " Things", isOn: true, isForSmartHome: true, bands: [.ghz2], security: "WPA2 Personal", fastRoaming: false, bssTransition: false, bandSteering: false),
+        ]
+        let hall = "ap-hall", office = "ap-office"
+        let devices: [(type: String?, band: Band, ap: String, signal: Int)] = [
+            ("Smartphone", .ghz5, hall, -58), ("Smartphone", .ghz2, hall, -76), ("Tablet", .ghz5, hall, -66), ("Smart TV", .ghz5, hall, -52), ("Game Console", .ghz5, hall, -61),
+            ("Printer", .ghz2, office, -55), ("IP Camera", .ghz2, hall, -82), ("Smart Speaker", .ghz2, hall, -63), ("Smart Plug", .ghz2, hall, -71), (nil, .ghz2, hall, -84), ("Laptop", .ghz5, office, -49),
+        ]
+        snapshot.devices = devices.map { .init(type: $0.type, band: $0.band, accessPointID: $0.ap, signalDBm: $0.signal) }
+        snapshot.refused = []
+        for index in snapshot.accessPoints.indices {
+            for radio in snapshot.accessPoints[index].radios.indices { snapshot.accessPoints[index].radios[radio].minimumRSSI = .off }
+        }
+        return snapshot
+    }()
+
+    private static let basics = UniFiSnapshot(
         date: Date(), siteName: "Demo house",
         accessPoints: [
             AccessPoint(id: "ap-hall", name: "Hallway", model: "U6 Pro", mac: "02:00:00:00:10:00", radios: [
@@ -188,6 +208,7 @@ public enum DemoData {
         // Without the app's findings, so that the AI has to work from the measurements.
         let a = try changed(PackageBuilder.build(input(now: now))) {
             $0.findings = .unknown
+            $0.rules = .unknown
             $0.contains.removeAll { $0 == "findings" }
             $0.gaps.append(.init(what: "findings", where: "home", why: "left out on purpose"))
         }
@@ -200,7 +221,8 @@ public enum DemoData {
         let b = try changed(PackageBuilder.build(rented)) { package in
             let list = package.findings.value ?? [], evidence = package.measurements.last { $0.spot == "spot-1a" }
             package.findings = .known(list + [.init(id: "finding-\(list.count + 1)", kind: Finding.Topic.weak.rawValue, severity: "warning", about: ["spot-1a"], band: "any", evidence: [evidence?.id ?? ""],
-                                                    seen: 1, checks: 1, cameBack: false, lastSeen: evidence?.measuredAt ?? "", rule: Finding.Topic.weak.rule)])
+                                                    seen: 1, checks: 1, cameBack: false, lastSeen: evidence?.measuredAt ?? "")])
+            package.rules = .known(PackageBuilder.rules(package.findings.value ?? []))
         }
         var large = largeHome(now: now)
         large.number = 3
@@ -251,6 +273,8 @@ public enum DemoData {
             watch.points.append(RecordingPoint(date: now.addingTimeInterval(Double(i) * 5 - 60_000), sample: signal, gateway: .reply(ms: 5), internet: i % 60 < 4 ? .lost : .reply(ms: 18)))
         }
         var unifi = UniFiSnapshot(date: now.addingTimeInterval(-9_000), siteName: "Large house", accessPoints: accessPoints, thisMacAccessPointID: "ap-0", thisMacSignalAtAP: -61, hasExtendedStats: true)
+        unifi.networks = (0..<3).map { .init(name: $0 == 0 ? ssid : "\(ssid) \($0)", isOn: true, isForSmartHome: $0 == 1, bands: [.ghz2, .ghz5, .ghz6], security: "WPA2 or WPA3, Personal", fastRoaming: true, bssTransition: true, bandSteering: false) }
+        unifi.devices = (0..<45).map { .init(type: ["Smartphone", "Smart Speaker", "Laptop"][$0 % 3], band: $0 % 2 == 0 ? .ghz2 : .ghz5, accessPointID: "ap-\($0 % 6)", signalDBm: -50 - $0 % 35) }
         let first = unifi
         unifi.date = now
         let directory = APDirectory(snapshot: unifi)

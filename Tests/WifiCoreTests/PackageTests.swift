@@ -41,13 +41,13 @@ final class PackageTests: XCTestCase {
         XCTAssertEqual([office.accessPoint, office.band, office.wifiGeneration], [.known("ap-1"), .known("5 GHz"), .known("Wi-Fi 6")])
         XCTAssertEqual(office.signalDbm.value?.typical, -73)
         XCTAssertEqual(office.heard.value?.accessPoints, [
-            .init(accessPoint: "ap-2", band: "5 GHz", channel: 157, signalDbm: -46, inUse: false),
-            .init(accessPoint: "ap-1", band: "5 GHz", channel: 44, signalDbm: -73, inUse: true),
+            .init(accessPoint: "ap-2", band: "5 GHz", channel: 157, signalDbm: -46),
+            .init(accessPoint: "ap-1", band: "5 GHz", channel: 44, signalDbm: -73),
         ])
         XCTAssertEqual(p.measurements[6].heard.value?.neighbours, [.init(band: "2.4 GHz", channel: 6, count: 5, strongestDbm: -66)])
 
         let sticky = try XCTUnwrap(p.findings.value?.first { $0.kind == "sticky" && $0.about == ["spot-3a"] })
-        XCTAssertEqual([sticky.severity, sticky.band, sticky.rule], ["critical", "any", Finding.Topic.sticky.rule])
+        XCTAssertEqual([sticky.severity, sticky.band, p.rules.value?["sticky"]], ["critical", "any", Finding.Topic.sticky.rule])
         XCTAssertEqual(sticky.evidence, ["m-6"])
         XCTAssertEqual(p.findings.value?.first { $0.kind == "sticky" && $0.about == ["spot-2a"] }?.evidence, ["walk-1"])
         XCTAssertEqual(p.findings.value?.first { $0.kind == "power" }?.about, ["ap-1"])

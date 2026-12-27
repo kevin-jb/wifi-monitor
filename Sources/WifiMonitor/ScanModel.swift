@@ -55,7 +55,7 @@ final class ScanModel {
     /// With `only`, just these spots are measured.
     func start(_ kind: HomeScan.Kind, speedTests: Set<UUID>, only: Set<UUID>? = nil, fix: Date? = nil) async {
         guard current == nil, !app.isDemo, !isReadingUniFi else { return }
-        let warnings = warnings(), unifi = await readUniFi()
+        let warnings = warnings(), unifi = await readUniFi(full: true)
         let scan = HomeScan(number: analysis.nextScan(after: scans.map(\.number).max() ?? 0), kind: kind, rooms: app.saved.rooms, routerRoom: analysis.profile.routerRoom,
                             speedTests: kind == .quick ? [] : speedTests, only: only, warnings: warnings, unifi: unifi, fix: fix)
         chosen = nil
@@ -91,7 +91,7 @@ final class ScanModel {
     /// Steps that are left count as skipped. Then shows what came of it.
     func finish() async {
         guard let id = current?.id, !app.isDemo, !isReadingUniFi else { return }
-        let unifi = await readUniFi()
+        let unifi = await readUniFi(full: false)
         change(id) { $0.finish(unifi: unifi) }
         isOpen = false
         chosen = nil
@@ -105,10 +105,10 @@ final class ScanModel {
         }
     }
 
-    private func readUniFi() async -> UniFiSnapshot? {
+    private func readUniFi(full: Bool) async -> UniFiSnapshot? {
         isReadingUniFi = true
         defer { isReadingUniFi = false }
-        await app.refreshConsole()
+        await app.refreshConsole(full: full)
         return app.console == .connected ? app.snapshot : nil
     }
 

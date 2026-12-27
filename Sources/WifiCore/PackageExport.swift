@@ -80,7 +80,7 @@ public enum PackageExport {
         }))
         section("Access points heard", table(["Measurement", "Yours", "Neighbours"], package.measurements.compactMap { m in
             m.heard.value.map { heard in
-                [m.id, heard.accessPoints.map { "\(names.accessPoint($0.accessPoint)) \($0.band) \(number(Double($0.signalDbm))) dBm" + ($0.inUse ? " (in use)" : "") }.joined(separator: ", ").orNone,
+                [m.id, heard.accessPoints.map { "\(names.accessPoint($0.accessPoint)) \($0.band) \(number(Double($0.signalDbm))) dBm" + (.known($0.accessPoint) == m.accessPoint && .known($0.band) == m.band ? " (in use)" : "") }.joined(separator: ", ").orNone,
                  heard.neighbours.map { "\($0.count) on \($0.band) channel \($0.channel), up to \($0.strongestDbm) dBm" }.joined(separator: ", ").orNone]
             }
         }))
@@ -88,11 +88,17 @@ public enum PackageExport {
             [names.accessPoint($0.id), $0.model.cell, $0.online.cell, $0.connectedBy.cell, $0.updateAvailable.cell]
         }))
         for reading in package.unifi.value ?? [] {
-            section("UniFi reading \(reading.id), \(short(reading.readAt))", table(["Access point", "Band", "Channel", "Width", "Power", "Airtime used", "Repeated", "Devices"], reading.radios.map { radio in
+            section("UniFi reading \(reading.id), \(short(reading.readAt))", table(["Access point", "Band", "Channel", "Width", "Power", "Airtime used", "Repeated", "Devices", "Minimum RSSI"], reading.radios.map { radio in
                 [names.accessPoint(radio.accessPoint), radio.band, radio.channel.cell, unit(radio.widthMhz.value.map(Double.init), "MHz"),
-                 [unit(radio.powerDbm.value.map(Double.init), "dBm"), radio.powerSetting.value].compactMap { $0 }.joined(separator: ", "), unit(radio.airtimePercent.value, "%"), unit(radio.retriesPercent.value, "%"), radio.devices.cell]
+                 [unit(radio.powerDbm.value.map(Double.init), "dBm"), radio.powerSetting.value].compactMap { $0 }.joined(separator: ", "), unit(radio.airtimePercent.value, "%"), unit(radio.retriesPercent.value, "%"), radio.devices.cell, radio.minimumRssi.cell]
             }), reading.thisMac.value.map { .text("This Mac is on \($0.accessPoint.value.map(names.accessPoint) ?? "an unknown access point"), which hears it at \(unit($0.signalDbm.value.map(Double.init), "dBm")).") })
         }
+        section("Wi-Fi networks", table(["ID", "On", "Used by this Mac", "For smart home", "Bands", "Security", "Fast Roaming", "BSS Transition", "Band Steering"], (package.networks.value ?? []).map {
+            [$0.id, $0.isOn.cell, $0.usedByThisMac.cell, $0.forSmartHome.cell, $0.bands.value?.joined(separator: ", ") ?? "unknown", $0.security.cell, $0.fastRoaming.cell, $0.bssTransition.cell, $0.bandSteering.cell]
+        }))
+        section("Other devices, as access points hear them", table(["ID", "Type", "Access point", "Band", "Signal"], (package.otherDevices.value ?? []).map {
+            [$0.id, $0.type.value ?? "unknown type", $0.accessPoint.value.map(names.accessPoint) ?? "unknown", $0.band.cell, unit($0.signalDbm.value.map(Double.init), "dBm")]
+        }))
         if let walk = package.walk.value {
             section("Walk Test \(walk.id), \(short(walk.startedAt)), \(number(walk.minutes)) min", table(["Where", "Typical", "Weakest", "Switches", "Stronger access point"], walk.visits.map { visit in
                 [names.spot(visit.spot), unit(visit.typicalSignalDbm.value.map(Double.init), "dBm"), unit(visit.weakestSignalDbm.value.map(Double.init), "dBm"),
