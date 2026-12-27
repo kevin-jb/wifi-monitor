@@ -8,7 +8,6 @@ public struct ShareNames: Equatable, Sendable {
     /// By `APDirectory.identity`, so that all radios of one access point share a letter.
     private var names: [String: String] = [:]
     private var replacements: [Replacement] = []
-    private var used: Set<String>
 
     private struct Replacement: Equatable, Sendable {
         var old: String
@@ -23,15 +22,15 @@ public struct ShareNames: Equatable, Sendable {
     public init(directory: APDirectory, addresses: some Sequence<String>, text: [String] = []) {
         self.directory = directory
         let known = directory.accessPoints.sorted { $0.name < $1.name }
-        used = Set(known.filter { !$0.name.hasSuffix($0.nameEnd) }.map(\.name))
+        var free = Letters(used: Set(known.filter { !$0.name.hasSuffix($0.nameEnd) }.map(\.name)))
         for ap in known {
             let isMarked = ap.name.hasSuffix(ap.nameEnd)
-            names[ap.name] = isMarked ? letter(after: String(ap.name.dropLast(ap.nameEnd.count))) : ap.name
+            names[ap.name] = isMarked ? free.letter(after: String(ap.name.dropLast(ap.nameEnd.count))) : ap.name
             if isMarked { replacements.append(Replacement(old: ap.name, new: names[ap.name]!)) }
         }
         for address in Set(addresses).sorted() {
             let id = directory.identity(address)
-            let name = names[id] ?? directory.name(address) ?? letter(after: "Access point")
+            let name = names[id] ?? directory.name(address) ?? free.letter(after: "Access point")
             names[id] = name
             replacements.append(Replacement(old: APDirectory.unnamedLabel(address), new: name))
         }
@@ -40,12 +39,12 @@ public struct ShareNames: Equatable, Sendable {
         var letters: [String: String] = [:]
         for label in Self.matches(of: Self.unnamed, in: text) where !replacements.contains(where: { $0.old == label }) {
             let device = String(label.dropLast(3))
-            let name = letters[device] ?? letter(after: "Access point")
+            let name = letters[device] ?? free.letter(after: "Access point")
             letters[device] = name
             replacements.append(Replacement(old: label, new: name))
         }
         for end in Self.matches(of: Self.addressEnd, in: text) where !replacements.contains(where: { $0.old.hasSuffix(end) }) {
-            replacements.append(Replacement(old: end, new: " " + letter(after: nil)))
+            replacements.append(Replacement(old: end, new: " " + free.letter(after: nil)))
         }
         // The longest first, because a short one can be part of it.
         replacements.sort { ($0.old.count, $1.old) > ($1.old.count, $0.old) }
@@ -68,14 +67,18 @@ public struct ShareNames: Equatable, Sendable {
             .replacingOccurrences(of: Self.unnamed, with: "an access point without a name", options: .regularExpression)
     }
 
-    /// The next free one of A to Z, AA, AB and so on.
-    private mutating func letter(after name: String?) -> String {
-        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
-        for letter in alphabet + alphabet.flatMap({ first in alphabet.map { first + $0 } }) {
-            let full = name.map { "\($0) \(letter)" } ?? letter
-            if used.insert(full).inserted { return full }
+    private struct Letters {
+        var used: Set<String>
+
+        /// The next free one of A to Z, AA, AB and so on.
+        mutating func letter(after name: String?) -> String {
+            let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
+            for letter in alphabet + alphabet.flatMap({ first in alphabet.map { first + $0 } }) {
+                let full = name.map { "\($0) \(letter)" } ?? letter
+                if used.insert(full).inserted { return full }
+            }
+            return name ?? "?"
         }
-        return name ?? "?"
     }
 
     private static func matches(of pattern: String, in text: [String]) -> [String] {
