@@ -72,6 +72,91 @@ public enum DemoData {
         return data
     }
 
+    /// Records the suggestions as if you had used the app all along, with a fix between the
+    /// two rounds of measurements.
+    public static func recordIssues(in data: inout SavedData, snapshot: UniFiSnapshot = snapshot) {
+        let dates = data.measurements.map(\.date)
+        guard let first = dates.min(), let last = dates.max() else { return }
+        let middle = first.addingTimeInterval(last.timeIntervalSince(first) / 2)
+        let earlier = RoomSummary.latest(rooms: data.rooms, measurements: data.measurements.filter { $0.date < middle })
+        data.issues.record(Diagnosis(rooms: earlier, allRooms: data.rooms, unifi: nil, directory: APDirectory(snapshot: snapshot)))
+        for change in fixes(data.rooms) {
+            guard let index = data.issues.firstIndex(where: { $0.id == change.issue }) else { continue }
+            data.issues[index].fixes = [Issue.Fix(date: middle, note: change.note)]
+        }
+    }
+
+    /// What the owner of the demo house filled in.
+    public static func home(_ rooms: [Room]) -> HomeProfile {
+        var home = HomeProfile()
+        home.kind = .house
+        home.areaM2 = 140
+        home.floors = 2
+        home.walls = .brick
+        home.planDownMbps = 500
+        home.planUpMbps = 50
+        home.accessPointModels = "U6 Pro, U6 Mesh"
+        home.isOwned = true
+        home.canDrill = true
+        home.canAddCable = true
+        home.budget = "300"
+        guard rooms.count >= 5 else { return home }
+        home.routerRoom = rooms[0].id
+        home.rooms = [
+            rooms[0].id: .init(floor: "Ground", use: "Streaming", hasAccessPoint: false, hasNetworkSocket: true),
+            rooms[1].id: .init(floor: "Ground", use: "Music and recipes", hasAccessPoint: false, hasNetworkSocket: false),
+            rooms[2].id: .init(floor: "First", use: "Video calls", hasAccessPoint: true, hasNetworkSocket: false),
+            rooms[3].id: .init(floor: "First", use: "Reading", hasAccessPoint: false, hasNetworkSocket: false),
+            rooms[4].id: .init(floor: "Ground", use: "Charging the car", hasAccessPoint: false, hasNetworkSocket: false),
+        ]
+        home.problems = [
+            .init(text: "Video calls freeze in the office", rooms: [rooms[2].id], when: "Every day", devices: "MacBook"),
+            .init(text: "No Wi-Fi in the garage", rooms: [rooms[4].id], devices: "Everything"),
+        ]
+        return home
+    }
+
+    /// Everything the app would know about the demo house.
+    public static func input(now: Date = Date()) -> PackageInput {
+        var data = data(now: now), unifi = snapshot
+        unifi.date = now
+        recordIssues(in: &data, snapshot: unifi)
+        let walk = walk(rooms: data.rooms, now: now), directory = APDirectory(snapshot: unifi)
+        data.issues.record(Diagnosis(rooms: RoomSummary.latest(rooms: data.rooms, measurements: data.measurements), allRooms: data.rooms, recordings: [walk], unifi: unifi, directory: directory))
+        return PackageInput(data: data, recordings: [walk], unifi: [unifi], directory: directory, home: home(data.rooms), number: 1, date: now)
+    }
+
+    /// Packages for finding out whether an AI gives good advice. What it should say is known,
+    /// because the house is made up.
+    public static func packages(now: Date = Date()) throws -> [(name: String, draft: PackageDraft)] {
+        func changed(_ draft: PackageDraft, _ change: (inout ScanPackage) -> Void) throws -> PackageDraft {
+            var draft = draft
+            change(&draft.package)
+            draft.json = try draft.package.json()
+            return draft
+        }
+        // Without the app's findings, so that the AI has to work from the measurements.
+        let a = try changed(PackageBuilder.build(input(now: now))) {
+            $0.findings = .unknown
+            $0.contains.removeAll { $0 == "findings" }
+            $0.gaps.append(.init(what: "findings", where: "home", why: "left out on purpose"))
+        }
+        // With one finding that is wrong: the living room has the best signal of all.
+        var rented = input(now: now)
+        rented.number = 2
+        rented.home.isOwned = false
+        rented.home.canDrill = false
+        rented.home.canAddCable = false
+        let b = try changed(PackageBuilder.build(rented)) { package in
+            let list = package.findings.value ?? [], evidence = package.measurements.last { $0.spot == "spot-1a" }
+            package.findings = .known(list + [.init(id: "finding-\(list.count + 1)", kind: Finding.Topic.weak.rawValue, severity: "warning", about: ["spot-1a"], band: "any", evidence: [evidence?.id ?? ""],
+                                                    seen: 1, checks: 1, cameBack: false, lastSeen: evidence?.measuredAt ?? "", rule: Finding.Topic.weak.rule)])
+        }
+        var large = largeHome(now: now)
+        large.number = 3
+        return try [("A-cable-allowed", a), ("B-cable-ruled-out", b), ("Large", PackageBuilder.build(large))]
+    }
+
     /// A made-up home of ten rooms with every kind of data, to see how large a package gets.
     public static func largeHome(now: Date = Date()) -> PackageInput {
         let names = ["Hallway upstairs", "Hallway downstairs", "Living room", "Attic", "Garden house", "Garage"]

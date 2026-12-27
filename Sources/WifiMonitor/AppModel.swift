@@ -89,7 +89,7 @@ final class AppModel {
                 point.date = Date().addingTimeInterval(Double(index - 90))
                 addLive(point)
             }
-            recordDemoIssues()
+            DemoData.recordIssues(in: &saved)
         } else {
             do { saved = try store.load() } catch {
                 canSave = false
@@ -110,19 +110,6 @@ final class AppModel {
         let known = Set(recordings.map(\.id) + [recording?.id].compactMap { $0 })
         recordings += loaded.filter { !known.contains($0.id) }
         refresh()
-    }
-
-    /// Replays the made-up measurements in order, with a fix in between.
-    private func recordDemoIssues() {
-        let dates = saved.measurements.map(\.date)
-        guard let first = dates.min(), let last = dates.max() else { return }
-        let middle = first.addingTimeInterval(last.timeIntervalSince(first) / 2)
-        let earlier = RoomSummary.latest(rooms: saved.rooms, measurements: saved.measurements.filter { $0.date < middle })
-        saved.issues.record(Diagnosis(rooms: earlier, allRooms: saved.rooms, unifi: nil, directory: APDirectory(snapshot: snapshot)))
-        for change in DemoData.fixes(saved.rooms) {
-            guard let index = saved.issues.firstIndex(where: { $0.id == change.issue }) else { continue }
-            saved.issues[index].fixes = [Issue.Fix(date: middle, note: change.note)]
-        }
     }
 
     func start() async {
