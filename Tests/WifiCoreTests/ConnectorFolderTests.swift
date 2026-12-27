@@ -146,6 +146,18 @@ final class ConnectorFolderTests: XCTestCase {
 
     // MARK: Settings
 
+    func testOneThatIsAlreadyThereIsOnlyRemoved() throws {
+        try folder.share([try package(1)], maySave: true)
+        _ = save()
+        struct Quit: Error {}
+        var ids: Set<UUID> = []
+        // As if the app had quit right after saving it.
+        _ = folder.takeReplies { ids.insert($0.id); throw Quit() }
+        XCTAssertEqual(ids.count, 1)
+        XCTAssertEqual(folder.takeReplies(known: ids) { _ in XCTFail("You may have marked its fixes since.") }, 0)
+        XCTAssertEqual(files.filter { $0.hasPrefix("replies/") }, [])
+    }
+
     func testWhatTheSettingsShare() throws {
         let packages = try [3, 2, 1].map(package)
         var settings = ConnectorSettings()

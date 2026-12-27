@@ -74,8 +74,9 @@ public struct ConnectorFolder: Sendable {
     }
 
     /// Hands over each list an AI saved, oldest first, and removes it once `keep` is done with
-    /// it. Returns how many can't be read. Those stay.
-    public func takeReplies(_ keep: (Analysis) throws -> Void) -> Int {
+    /// it. One of the `known` replies is only removed, because you may have marked its fixes
+    /// since. Returns how many can't be read. Those stay.
+    public func takeReplies(known: Set<UUID> = [], _ keep: (Analysis) throws -> Void) -> Int {
         var taken: [(file: URL, analysis: Analysis)] = [], damaged = 0
         for file in waiting {
             guard let data = try? Data(contentsOf: file), let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), let list = try? JSONDecoder().decode(SavedList.self, from: data) else {
@@ -92,7 +93,7 @@ public struct ConnectorFolder: Sendable {
         }
         for (file, analysis) in taken.sorted(by: { $0.analysis.date < $1.analysis.date }) {
             do {
-                try keep(analysis)
+                if !known.contains(analysis.id) { try keep(analysis) }
                 try FileManager.default.removeItem(at: file)
             } catch {}
         }

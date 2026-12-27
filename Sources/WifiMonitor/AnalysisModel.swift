@@ -202,9 +202,8 @@ final class AnalysisModel {
     /// Takes over what an AI saved, and sees what was read.
     private func takeSavedReplies() {
         let folder = app.store.connector
-        let damaged = folder.takeReplies { analysis in
+        let damaged = folder.takeReplies(known: Set(analyses.map(\.id))) { analysis in
             try app.store.save(analysis)
-            analyses.removeAll { $0.id == analysis.id }
             analyses.insert(analysis, at: 0)
         }
         // Setting them unchanged would redraw the page every time.
