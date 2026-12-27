@@ -5,6 +5,11 @@ public struct Advice: Equatable, Identifiable, Sendable {
     public var analysis: Analysis
     public var fix: Analysis.Fix
     public var id: UUID { fix.id }
+
+    public init(analysis: Analysis, fix: Analysis.Fix) {
+        self.analysis = analysis
+        self.fix = fix
+    }
 }
 
 extension Array where Element == Analysis {
