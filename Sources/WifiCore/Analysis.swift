@@ -38,6 +38,8 @@ public struct Analysis: Codable, Equatable, Identifiable, Sendable {
     public var tests: [AgentReply.TestRequest] = []
     /// Why it's only kept as a note, if it is.
     public var note: AgentReply.Unreadable?
+    /// Whether an AI saved it and you haven't looked at it yet. Nil if you pasted it.
+    public var isNew: Bool?
 
     public init(text: String, source: Source, date: Date = Date()) {
         self.date = date

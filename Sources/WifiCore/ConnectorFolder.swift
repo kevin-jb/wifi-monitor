@@ -26,6 +26,12 @@ public struct ConnectorFolder: Sendable {
         public var date: Date
         /// How the AI app calls itself.
         public var app: String
+        public var source: Analysis.Source { ConnectorFolder.source(app) }
+
+        public init(date: Date, app: String) {
+            self.date = date
+            self.app = app
+        }
     }
 
     static let waitingLimit = 20
@@ -81,6 +87,7 @@ public struct ConnectorFolder: Sendable {
             var analysis = Analysis(text: list.text, source: Self.source(list.from), date: list.date)
             // The same one if it has to be taken over again.
             analysis.id = id
+            analysis.isNew = true
             taken.append((file, analysis))
         }
         for (file, analysis) in taken.sorted(by: { $0.analysis.date < $1.analysis.date }) {
@@ -98,7 +105,7 @@ public struct ConnectorFolder: Sendable {
         return Dictionary(known.compactMap { name, reading in Int(name.dropFirst(8)).map { ($0, reading) } }) { first, _ in first }
     }
 
-    private static func source(_ app: String) -> Analysis.Source {
+    fileprivate static func source(_ app: String) -> Analysis.Source {
         let app = app.lowercased()
         if app.contains("claude") || app.contains("anthropic") { return .claude }
         return ["chatgpt", "openai", "codex"].contains(where: app.contains) ? .chatGPT : .other

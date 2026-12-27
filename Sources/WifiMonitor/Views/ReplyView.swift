@@ -1,7 +1,7 @@
 import SwiftUI
 import WifiCore
 
-/// The replies you've pasted, on the analysis page.
+/// The replies you've pasted or an AI saved, on the analysis page.
 struct ReplyList: View {
     @Environment(AnalysisModel.self) private var analysis
     @ViewState private var pasting = false
@@ -20,6 +20,7 @@ struct ReplyList: View {
                     Text(item.source.name).font(.strong)
                     Stamp(item.date.formatted(date: .abbreviated, time: .shortened))
                     Text(contents(item)).font(.label).foregroundStyle(.muted)
+                    if item.isNew == true { Text("New").font(.label).foregroundStyle(.person) }
                     Spacer()
                     Button("Open") { analysis.opened = item.id }.accessibilityLabel("Open the reply from \(item.date.formatted(date: .abbreviated, time: .shortened))")
                     Button("Delete…") { deleting = item }.accessibilityLabel("Delete the reply from \(item.date.formatted(date: .abbreviated, time: .shortened))")

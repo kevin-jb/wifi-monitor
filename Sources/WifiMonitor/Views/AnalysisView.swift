@@ -15,11 +15,14 @@ struct AnalysisView: View {
                 ReplyView(item: opened)
             } else if scan.isOpen {
                 ScanView()
+            } else if analysis.isSettingUpApps {
+                ConnectorSetup()
             } else {
                 if let problem = analysis.problem { Notice(text: problem, symbol: "exclamationmark.triangle", tint: .bad).textSelection(.enabled) }
                 ScanPanel()
                 PackageList()
                 if !analysis.packages.isEmpty || !analysis.analyses.isEmpty { ReplyList() }
+                ConnectorPanel()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("What an AI can't measure").pageTitle()
                     Text("Fill in what you know and leave the rest. It's saved as you type and stays on this Mac until you share a package.")
@@ -29,11 +32,12 @@ struct AnalysisView: View {
                 HomeForm()
             }
         }
-        // "-review YES", "-scan YES" and "-reply YES" on the command line open these directly, for screenshots.
+        // "-review YES" and the like on the command line open these directly, for screenshots.
         .onAppear {
             guard model.isDemo else { return }
             if analysis.review == nil, UserDefaults.standard.bool(forKey: "review") { analysis.startReview() }
             if UserDefaults.standard.bool(forKey: "scan") { scan.isOpen = true }
+            if UserDefaults.standard.bool(forKey: "apps") { analysis.isSettingUpApps = true }
             if UserDefaults.standard.bool(forKey: "reply") { analysis.opened = analysis.analyses.first?.id }
         }
     }
@@ -49,7 +53,7 @@ private struct PackageList: View {
                 Button("Review a New Package") { analysis.startReview() }.buttonStyle(.consolePrimary).disabled(!analysis.hasMeasurements || analysis.problem != nil)
             }
             PanelRow {
-                Text("A package holds your measurements, what the app found and what you tell it below. Claude, ChatGPT or another AI can use it to find causes and suggest fixes. You see all of it first, and nothing leaves this Mac until you copy or export it.")
+                Text("A package holds your measurements, what the app found and what you tell it below. Claude, ChatGPT or another AI can use it to find causes and suggest fixes. You see all of it first, and nothing leaves this Mac until you copy, export or share it.")
                     .foregroundStyle(.ink2).lineSpacing(4).frame(maxWidth: 720, alignment: .leading)
                 if !analysis.hasMeasurements { Notice(text: "Measure at least one room first.") }
                 if analysis.isOutdated, let newest = analysis.packages.first { Notice(text: "You've measured since package \(newest.number). Review a new one to include that.") }

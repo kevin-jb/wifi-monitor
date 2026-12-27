@@ -12,7 +12,7 @@ You need macOS 27 or later and Apple's developer tools. Install them once:
 xcode-select --install
 ```
 
-Build the app:
+Build the app. The first time takes a few minutes:
 
 ```bash
 ./scripts/build-app.sh
@@ -74,7 +74,6 @@ The app's own suggestions follow fixed rules. An AI can look at everything toget
 2. Press **New Scan…** for a guided scan of your whole home, and follow the steps. When you finish it, its package opens. To use what you've already measured instead, press **Review a New Package**.
 3. Look through the package. You see each kind of data, a readable version and the exact text.
 4. Press **Copy for AI** and paste it into a new chat. If it's long, use **Export for AI** and attach the file. **Save JSON** gives you only the data.
-
 5. Copy the AI's whole answer, open **AI Analysis** again and press **Paste a Reply…**. Its fixes appear in **Suggestions**, marked "From AI".
 
 The instructions for the AI are inside the package, so you don't have to write any. They also ask for the advice as a block of data at the end, which is what the app reads. Without it, the reply is kept as a note.
@@ -89,6 +88,21 @@ The instructions for the AI are inside the package, so you don't have to write a
 - If the AI asks for a test, open its reply and start the test there.
 - A new reply from the same AI replaces its open fixes. What you fixed or dismissed stays, and every reply stays on the AI Analysis page until you delete it.
 - To leave out the names of rooms, spots and access points, turn on **Replace the names** in the review. They become "Room 1", "spot A" and "Access point A".
+
+### Without copying
+
+The Claude and ChatGPT apps on your Mac can open packages by themselves:
+
+1. Open **AI Analysis**, press **Set Up…** under **Desktop Apps** and turn on **Let desktop apps open my packages**. Share every package you've reviewed, or choose some.
+2. If the AI may save its fixes in the app, turn on **Let an AI save its fixes here** too.
+3. Follow the steps for Claude or ChatGPT on the same page.
+4. Review a package and press **Share with Desktop Apps**. Then ask the AI to open it.
+
+- Both switches are off at first. Whatever an AI reads goes to Anthropic or OpenAI, under the privacy settings of your plan there.
+- The page shows when each package was last read, and by which app.
+- Saved fixes appear in **Suggestions** within a few seconds, marked as new. If WiFi Monitor is closed, they appear when you open it.
+- An AI can only add a list. It can't change or delete anything, and it can't open a package you don't share.
+- When you turn sharing off, the copies for desktop apps are deleted. Your packages stay in the app. What an AI has already read stays with that company.
 
 `swift run DemoPackages <folder>` writes packages of made-up homes, to see how good an AI's advice is without sharing yours.
 
@@ -119,7 +133,7 @@ Results describe your Mac. Phones and smart home devices usually have weaker rad
 
 ## Your data
 
-Everything is kept in `~/Library/Application Support/WiFi Monitor` on your Mac. Nothing goes to an AI unless you copy or export a package or a report and give it to one. From then on, that company's privacy rules apply. The first time version 0.5.0 or later opens your data, it keeps a copy as `data-0.4.json`, because older versions don't know spots and would drop them. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Packages and exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. In what you typed, your own network's name becomes "Home network" and others become "a neighbour's network". Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A". The app can't recognise people's names or other private details in what you typed, so read a package before you share it.
+Everything is kept in `~/Library/Application Support/WiFi Monitor` on your Mac. Nothing goes to an AI unless you copy or export a package or a report and give it to one, or let desktop apps open your packages. From then on, that company's privacy rules apply. The first time version 0.5.0 or later opens your data, it keeps a copy as `data-0.4.json`, because older versions don't know spots and would drop them. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Packages and exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. In what you typed, your own network's name becomes "Home network" and others become "a neighbour's network". Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A". The app can't recognise people's names or other private details in what you typed, so read a package before you share it.
 
 ## Development
 

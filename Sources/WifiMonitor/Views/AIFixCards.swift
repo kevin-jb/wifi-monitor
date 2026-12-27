@@ -8,7 +8,7 @@ struct OpenAdviceCard: View {
     var fix: () -> Void
 
     var body: some View {
-        IssuePanel(title: advice.fix.advice.title, source: advice.analysis.source.label) {
+        IssuePanel(title: advice.fix.advice.title, source: advice.analysis.source.label + (advice.analysis.isNew == true ? ", new" : "")) {
             AdviceText(advice: advice).padding(16)
             Rule()
             HStack(spacing: 8) {

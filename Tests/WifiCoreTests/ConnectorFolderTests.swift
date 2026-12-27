@@ -122,6 +122,7 @@ final class ConnectorFolderTests: XCTestCase {
         XCTAssertEqual(saved.fixes.map(\.advice), pasted.fixes.map(\.advice))
         XCTAssertEqual([saved.summary, "\(saved.source)", "\(saved.date)"], ["S", "\(Analysis.Source.claude)", "\(now)"])
         XCTAssertNil(saved.note)
+        XCTAssertEqual([saved.isNew, pasted.isNew], [true, nil])
         XCTAssertEqual(files.filter { $0.hasPrefix("replies/") }, [], "taken over")
         for (app, source) in [("codex-cli", Analysis.Source.chatGPT), ("ChatGPT", .chatGPT), ("Something", .other)] {
             _ = save(from: app)
