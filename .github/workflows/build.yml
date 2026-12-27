@@ -25,12 +25,8 @@ jobs:
         run: swift test
 
   mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        # xcode-27 is GitHub's name for its macOS 27 machine.
-        os: [macos-15, macos-26, xcode-27]
-    runs-on: ${{ matrix.os }}
+    # GitHub's name for its macOS 27 machine.
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -57,5 +53,5 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: screenshots-${{ matrix.os }}
+          name: screenshots
           path: shots

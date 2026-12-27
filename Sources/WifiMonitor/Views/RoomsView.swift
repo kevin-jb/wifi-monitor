@@ -5,6 +5,7 @@ struct RoomsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("speedTest") private var speedTest = true
     @ViewState private var newRoom = ""
+    @ViewState private var newSpot: Room?
     @ViewState private var isWide = true
 
     var body: some View {
@@ -34,15 +35,19 @@ struct RoomsView: View {
                             Color.clear.frame(height: 1)
                         }
                         .font(.label).foregroundStyle(.muted).padding(.vertical, 12)
-                        ForEach(model.saved.places) { place in
+                        ForEach(model.saved.rooms) { room in
                             Rule()
-                            RoomRow(place: place, summary: model.summaries.first { $0.id == place.id }, speedTest: speedTest, isWide: isWide)
+                            if room.places.count > 1 { RoomHeadRow(room: room, isWide: isWide) { newSpot = room } }
+                            ForEach(room.places) { place in
+                                PlaceRow(place: place, summary: model.summaries.first { $0.id == place.id }, speedTest: speedTest, isWide: isWide)
+                            }
                         }
                     }
                     .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { isWide = $0 }
                 }
             }
-            .navigationDestination(for: Place.self) { RoomDetail(spotID: $0.id) }
+            .navigationDestination(for: Place.self) { RoomDetail(roomID: $0.roomID, spotID: $0.id) }
+            .sheet(item: $newSpot) { NewSpotSheet(room: $0) }
         }
     }
 
@@ -81,20 +86,62 @@ private struct RoomColumns<Name: View, Score: View, Figures: View, Actions: View
     }
 }
 
-private struct RoomRow: View {
+private struct ScoreFigure: View {
+    var summary: RoomSummary?
+
+    var body: some View {
+        if let summary {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(summary.score)").font(.score)
+                Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color).accessibilityLabel(summary.grade.rawValue).help(summary.grade.rawValue)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("–").font(.score).foregroundStyle(.muted).accessibilityHidden(true)
+        }
+    }
+}
+
+/// Stands above the spots of a room that has several.
+private struct RoomHeadRow: View {
+    @Environment(AppModel.self) private var model
+    var room: Room
+    var isWide: Bool
+    var addSpot: () -> Void
+
+    var body: some View {
+        RoomColumns(isWide: isWide) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(room.name).font(.heading).tracking(-0.2).lineLimit(2)
+                Text("\(room.spots.count) spots. The lowest one sets the score.").font(.label).foregroundStyle(.muted).lineLimit(2)
+            }
+        } score: {
+            ScoreFigure(summary: RoomSummary.lowest(of: room, in: model.summaries))
+        } figures: {
+            ForEach(0..<4, id: \.self) { _ in Color.clear.frame(height: 1) }
+        } actions: {
+            Button(action: addSpot) { Text("Add Spot").frame(maxWidth: .infinity) }.accessibilityLabel("Add a spot to \(room.name)")
+        }
+        .padding(.top, 12).padding(.bottom, 4)
+    }
+}
+
+private struct PlaceRow: View {
     @Environment(AppModel.self) private var model
     var place: Place
     var summary: RoomSummary?
     var speedTest: Bool
     var isWide: Bool
 
+    private var isSpot: Bool { !place.spotName.isEmpty }
     private var stage: AppModel.Stage? { model.measuring?.place.id == place.id ? model.measuring?.stage : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             RoomColumns(isWide: isWide) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(place.name).font(.heading).tracking(-0.2).lineLimit(2)
+                    // Under its room, the spot's own name is enough.
+                    Text(isSpot ? place.spotName : place.name).font(isSpot ? .strong : .heading).tracking(isSpot ? 0 : -0.2).lineLimit(2)
                     Group {
                         if let summary {
                             Text(summary.measurement.date, format: .relative(presentation: .named))
@@ -104,16 +151,9 @@ private struct RoomRow: View {
                     }
                     .font(.label).foregroundStyle(.muted).lineLimit(2)
                 }
+                .padding(.leading, isSpot ? 16 : 0)
             } score: {
-                if let summary {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(summary.score)").font(.score)
-                        Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color).accessibilityLabel(summary.grade.rawValue).help(summary.grade.rawValue)
-                    }
-                    .accessibilityElement(children: .combine)
-                } else {
-                    Text("–").font(.score).foregroundStyle(.muted).accessibilityHidden(true)
-                }
+                ScoreFigure(summary: summary)
             } figures: {
                 let m = summary?.measurement
                 figure("Signal", summary?.rssi.dBm ?? "–", summary.map { .signal($0.rssi) })
@@ -140,7 +180,7 @@ private struct RoomRow: View {
                     RoamingNotice(roaming: roaming)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 16).padding(.leading, isSpot ? 16 : 0)
         }
         .padding(.vertical, 12)
     }
@@ -150,52 +190,121 @@ private struct RoomRow: View {
     }
 }
 
+/// Asks for the new spot's name, and for the first one's too if the room never had several.
+private struct NewSpotSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var room: Room
+    @ViewState private var first = ""
+    @ViewState private var name = ""
+
+    private var isSecond: Bool { room.spots.count == 1 }
+    private var isReady: Bool {
+        var trial = SavedData(rooms: [room])
+        return trial.addSpot(name, to: room.id, first: first)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Add a spot to \(room.name)").font(.heading).tracking(-0.2)
+            Text("Add one if Wi-Fi differs within the room. Each spot is measured and scored on its own.").foregroundStyle(.ink2).lineSpacing(4)
+            if isSecond { field("Where you've measured so far", "Table", $first) }
+            field("New spot", "Balcony door", $name)
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add Spot") {
+                    model.addSpot(name, to: room, first: first)
+                    dismiss()
+                }
+                .buttonStyle(.consolePrimary).keyboardShortcut(.defaultAction).disabled(!isReady)
+                .help(isReady ? "" : "Each spot in a room needs a name of its own.")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(24).frame(width: 420).background(.paper)
+        // A sheet doesn't take these from the window.
+        .font(.copy).foregroundStyle(.ink).tint(.person).buttonStyle(.console)
+    }
+
+    private func field(_ title: String, _ example: String, _ text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.label).foregroundStyle(.muted).accessibilityHidden(true)
+            TextField(title, text: text, prompt: Text(example).foregroundStyle(.muted)).fieldWell()
+        }
+    }
+}
+
 private struct RoomDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var spotID: UUID
+    var roomID: UUID
+    @ViewState var spotID: UUID
     @ViewState private var name = ""
     @ViewState private var renaming = false
     @ViewState private var deleting = false
+    @ViewState private var adding = false
+    @ViewState private var renamingSpot = false
+    @ViewState private var deletingSpot = false
 
-    private var place: Place? { model.saved.places.first { $0.id == spotID } }
-    private var room: Room? { model.saved.rooms.first { $0.id == place?.roomID } }
+    private var room: Room? { model.saved.rooms.first { $0.id == roomID } }
 
     var body: some View {
-        if let room, let place {
-            let summary = model.summaries.first { $0.id == spotID }
+        // The chosen spot may have been deleted.
+        if let room, let place = room.places.first(where: { $0.id == spotID }) ?? room.places.first {
+            let summary = model.summaries.first { $0.id == place.id }
             let all = model.measurements(of: place)
+            let hasSpots = room.spots.count > 1
             PageBody {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(place.name).pageTitle()
-                    if let summary {
-                        Text("\(summary.score)").font(.score).padding(.leading, 8)
-                        Label { Text(summary.grade.rawValue) } icon: { Image(systemName: summary.grade.symbol).foregroundStyle(summary.grade.color) }
-                        InfoButton(help: MeasureHelp.score)
+                    Text(room.name).pageTitle()
+                    if let lowest = RoomSummary.lowest(of: room, in: model.summaries) {
+                        Text("\(lowest.score)").font(.score).padding(.leading, 8)
+                        Label { Text(lowest.grade.rawValue) } icon: { Image(systemName: lowest.grade.symbol).foregroundStyle(lowest.grade.color) }
+                        InfoButton(help: MeasureHelp.score + (hasSpots ? "\n\nA room is as good as its lowest spot." : ""))
                     }
                     Spacer()
+                    Button("Add Spot…") { adding = true }
                     Button("Rename…") { name = room.name; renaming = true }
                     Button("Delete…", role: .destructive) { deleting = true }
+                }
+                if hasSpots {
+                    SpotComparison(room: room)
+                    HStack(spacing: 8) {
+                        Segments(options: room.places.map { ($0.id, $0.spotName) }, selection: Binding(get: { place.id }, set: { spotID = $0 }))
+                        Spacer(minLength: 0)
+                        Button("Rename Spot…") { name = place.spotName; renamingSpot = true }
+                        Button("Delete Spot…", role: .destructive) { deletingSpot = true }
+                    }
                 }
                 if let summary {
                     latest(summary)
                     accessPoints(summary)
                 } else if all.contains(where: isTest) {
-                    Notice(text: "Every measurement of this room is marked as a test, so there's no score. Measure again, or clear a mark below.")
+                    Notice(text: "Every measurement here is marked as a test, so there's no score. Measure again, or clear a mark below.")
                 } else {
-                    EmptyNote("Not measured yet", "Go back and press Measure while you're in this room.")
+                    EmptyNote("Not measured yet", "Go back and press Measure while you're \(hasSpots ? "at this spot" : "in this room").")
                 }
                 history(all)
                 if let summary { heard(summary) }
             }
             .toolbarBackground(.paper, for: .windowToolbar)
+            .sheet(isPresented: $adding) { NewSpotSheet(room: room) }
             .alert("Rename room", isPresented: $renaming) {
                 TextField("Room name", text: $name)
                 Button("Rename") { model.rename(room, to: name) }
                 Button("Cancel", role: .cancel) {}
             }
+            .alert("Rename spot", isPresented: $renamingSpot) {
+                TextField("Spot name", text: $name)
+                Button("Rename") { model.rename(place, to: name) }
+                Button("Cancel", role: .cancel) {}
+            }
             .confirmationDialog("Delete \(room.name) and all its measurements?", isPresented: $deleting) {
                 Button("Delete", role: .destructive) { model.delete(room); dismiss() }
+            }
+            .confirmationDialog("Delete \(place.name) and all its measurements?", isPresented: $deletingSpot) {
+                Button("Delete", role: .destructive) { model.delete(place) }
             }
         }
     }
@@ -331,6 +440,45 @@ private struct RoomDetail: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// What differs from one spot of a room to the next.
+private struct SpotComparison: View {
+    @Environment(AppModel.self) private var model
+    var room: Room
+
+    var body: some View {
+        Panel {
+            PanelHeader(title: "Spots side by side")
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 12) {
+                    let columns = room.places.map { place in (place: place, summary: model.summaries.first { $0.id == place.id }) }
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        ForEach(columns, id: \.place.id) { Text($0.place.spotName).font(.strong) }
+                    }
+                    row("Score", MeasureHelp.score, columns.map(\.summary)) { "\($0.score), \($0.grade.rawValue)" } color: { $0.grade.color }
+                    row("Signal", MeasureHelp.signal, columns.map(\.summary)) { $0.rssi.dBm } color: { Grade.signal($0.rssi).color }
+                    row("Access point", MeasureHelp.accessPoint, columns.map(\.summary)) { model.directory.label($0.link.bssid) }
+                    row("Band", MeasureHelp.band, columns.map(\.summary)) { $0.link.band?.rawValue ?? "–" }
+                    row("Link speed", MeasureHelp.linkSpeed, columns.map(\.summary)) { format($0.txRateMbps, "Mbps") }
+                    row("Download", MeasureHelp.download, columns.map(\.summary)) { format($0.measurement.speed?.downMbps, "Mbps") }
+                    row("Router delay", MeasureHelp.routerDelay, columns.map(\.summary)) { format($0.measurement.gatewayPing?.medianMs, "ms") }
+                }
+                .padding(16)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+    }
+
+    private func row(_ title: String, _ help: String, _ summaries: [RoomSummary?], value: @escaping (RoomSummary) -> String, color: @escaping (RoomSummary) -> Color = { _ in .ink }) -> some View {
+        GridRow {
+            InfoTitle(title, help: help).font(.label).foregroundStyle(.muted)
+            ForEach(Array(summaries.enumerated()), id: \.offset) { _, summary in
+                Text(summary.map(value) ?? "–").font(.measured).foregroundStyle(summary.map(color) ?? .muted).lineLimit(1)
             }
         }
     }

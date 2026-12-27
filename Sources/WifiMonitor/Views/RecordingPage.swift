@@ -42,19 +42,30 @@ struct RecordingPage: View {
             Panel {
                 PanelHeader(title: active == nil ? "Where will you start?" : "Where are you now?")
                 PanelRow {
-                    // Wraps, so that no room is hidden off to the side while you walk.
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                        ForEach(model.saved.places) { place in
-                            let isHere = model.walkSpot == place.id
-                            Button { model.walkSpot = isHere ? nil : place.id } label: { Text(place.name).frame(maxWidth: .infinity) }
-                                .buttonStyle(ConsoleButtonStyle(isCurrent: isHere))
-                                .accessibilityAddTraits(isHere ? .isSelected : [])
+                    let single = model.saved.rooms.filter { $0.spots.count == 1 }
+                    if !single.isEmpty { spotButtons(single.flatMap(\.places)) }
+                    ForEach(model.saved.rooms.filter { $0.spots.count > 1 }) { room in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(room.name).font(.label).foregroundStyle(.muted)
+                            spotButtons(room.places)
                         }
                     }
                     if let active { WalkStatus(recording: active) }
                 }
             }
             .disabled(model.isDemo)
+        }
+    }
+
+    /// Wraps, so that no room is hidden off to the side while you walk.
+    private func spotButtons(_ places: [Place]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+            ForEach(places) { place in
+                let isHere = model.walkSpot == place.id
+                Button { model.walkSpot = isHere ? nil : place.id } label: { Text(place.spotName.isEmpty ? place.name : place.spotName).frame(maxWidth: .infinity) }
+                    .buttonStyle(ConsoleButtonStyle(isCurrent: isHere))
+                    .accessibilityLabel(place.name).accessibilityAddTraits(isHere ? .isSelected : [])
+            }
         }
     }
 

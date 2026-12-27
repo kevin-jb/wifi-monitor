@@ -35,7 +35,13 @@ public struct Room: Codable, Identifiable, Equatable, Hashable, Sendable {
     }
 
     public var places: [Place] {
-        spots.map { Place(id: $0.id, roomID: id, roomName: name, name: spots.count == 1 ? name : "\(name) (\($0.name))") }
+        let isOnly = spots.count == 1
+        return spots.map { Place(id: $0.id, roomID: id, roomName: name, spotName: isOnly ? "" : $0.name, name: isOnly ? name : "\(name) (\($0.name))") }
+    }
+
+    /// A name has to tell the spot apart from the room's others.
+    func hasFreeName(_ name: String, for spot: UUID? = nil) -> Bool {
+        !name.isEmpty && !spots.contains { $0.id != spot && $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 }
 
@@ -45,6 +51,8 @@ public struct Place: Identifiable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var roomID: UUID
     public var roomName: String
+    /// Empty if it's the room's only one.
+    public var spotName: String
     /// "Kitchen", or "Kitchen (Table)" if the kitchen has several spots.
     public var name: String
 
@@ -67,5 +75,68 @@ extension Array where Element == Issue {
                 if before.roomName != before.name { self[index].renamePlace(before.id, from: before.roomName, to: after.roomName) }
             }
         }
+    }
+}
+
+/// Changes of rooms and spots. Those that need a name return false if it's missing or taken.
+extension SavedData {
+    @discardableResult
+    public mutating func renameRoom(_ id: UUID, to name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = rooms.firstIndex(where: { $0.id == id }) else { return false }
+        changeRooms { $0[index].name = name }
+        return true
+    }
+
+    /// `first` names the spot the room already has, where its measurements so far were made.
+    /// It's only needed for the second spot.
+    @discardableResult
+    public mutating func addSpot(_ name: String, to room: UUID, first: String = "") -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), first = first.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = rooms.firstIndex(where: { $0.id == room }) else { return false }
+        var changed = rooms[index]
+        if changed.spots.count == 1 {
+            guard !first.isEmpty else { return false }
+            changed.spots[0].name = first
+        }
+        guard changed.hasFreeName(name) else { return false }
+        changed.spots.append(Spot(name: name))
+        changeRooms { $0[index] = changed }
+        return true
+    }
+
+    @discardableResult
+    public mutating func renameSpot(_ id: UUID, to name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let room = rooms.firstIndex(where: { $0.spots.contains { $0.id == id } }), rooms[room].hasFreeName(name, for: id),
+              let spot = rooms[room].spots.firstIndex(where: { $0.id == id }) else { return false }
+        changeRooms { $0[room].spots[spot].name = name }
+        return true
+    }
+
+    /// Also deletes its measurements. A room's last spot stays.
+    public mutating func deleteSpot(_ id: UUID) {
+        guard let room = rooms.firstIndex(where: { $0.spots.contains { $0.id == id } }), rooms[room].spots.count > 1 else { return }
+        changeRooms { $0[room].spots.removeAll { $0.id == id } }
+        forget([id])
+    }
+
+    public mutating func deleteRoom(_ id: UUID) {
+        guard let room = rooms.first(where: { $0.id == id }) else { return }
+        rooms.removeAll { $0.id == id }
+        forget(Set(room.spots.map(\.id)))
+    }
+
+    private mutating func changeRooms(_ change: (inout [Room]) -> Void) {
+        let old = rooms
+        change(&rooms)
+        issues.follow(from: old, to: rooms)
+    }
+
+    private mutating func forget(_ spots: Set<UUID>) {
+        measurements.removeAll { spots.contains($0.spotID) }
+        // Those about other places too stay.
+        let left = Set(places.map(\.id))
+        issues.removeAll { !$0.spotIDs.isEmpty && $0.spotIDs.isDisjoint(with: left) }
     }
 }

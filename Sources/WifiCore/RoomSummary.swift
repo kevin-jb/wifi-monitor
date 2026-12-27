@@ -57,6 +57,11 @@ public struct RoomSummary: Identifiable, Equatable, Sendable {
         return newest.compactMap { RoomSummary(place: $0.0, measurement: $0.1, bestDownMbps: best) }
     }
 
+    /// A room is as good as its lowest spot, because an average would hide the one bad place.
+    public static func lowest(of room: Room, in summaries: [RoomSummary]) -> RoomSummary? {
+        summaries.filter { $0.place.roomID == room.id }.min { $0.score < $1.score }
+    }
+
     static func score(rssi: Int, ping: PingResult?, down: Double?, bestDown: Double?) -> Int {
         var parts: [(value: Double, weight: Double)] = [
             (Stats.interpolate(Double(rssi), [(-90, 0), (-80, 15), (-72, 55), (-67, 78), (-60, 92), (-50, 100)]), 0.45),

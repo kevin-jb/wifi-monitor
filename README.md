@@ -6,7 +6,7 @@ A Mac app that measures your Wi-Fi room by room, finds out what's wrong, and sug
 
 ## Build and open it
 
-You need macOS 14 or later and Apple's developer tools. Install them once:
+You need macOS 27 or later and Apple's developer tools. Install them once:
 
 ```bash
 xcode-select --install
@@ -42,7 +42,8 @@ macOS may ask again after you rebuild, because the app is signed for your Mac on
 ## Find a problem
 
 1. **Rooms.** Add your rooms. Take the Mac to each one, put it where you normally use it, and press Measure. Start in the room with the router, which gives the others something to compare with. Each takes up to a minute with the speed test, about 20 seconds without. It ends with a scan for your access points, and the room shows a warning if your Mac hadn't switched to a much stronger one.
-2. **Walk Test.** Press Start and carry your Mac from room to room, clicking each room's name as you enter it. Stay about 40 seconds: after 30 the app scans, then says when to move on. For each room you see the signal, how long your Mac took to switch access points, if it did, and whether a much stronger one was available.
+   If Wi-Fi differs within a room, open its **Details** and press **Add Spot**. Each spot, such as the kitchen's table and its balcony door, is measured and scored on its own. The room gets the score of its lowest spot.
+2. **Walk Test.** Press Start and carry your Mac from room to room, clicking each room or spot as you get there. Stay about 40 seconds: after 30 the app scans, then says when to move on. For each room you see the signal, how long your Mac took to switch access points, if it did, and whether a much stronger one was available.
 3. **Drop Monitor.** Leave it running while you work or overnight. It records each drop and each slow or patchy stretch, and whether Wi-Fi or your internet service caused it.
 4. **Suggestions.** Read what was found, with the numbers behind it. Change one thing, press **I Fixed It** and note what you changed, then measure the same rooms again to compare before and after.
 
@@ -91,7 +92,7 @@ Results describe your Mac. Phones and smart home devices usually have weaker rad
 
 ## Your data
 
-Everything stays in `~/Library/Application Support/WiFi Monitor`. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A".
+Everything stays in `~/Library/Application Support/WiFi Monitor`. The first time version 0.5.0 or later opens your data, it keeps a copy as `data-0.4.json`, because older versions don't know spots and would drop them. The tests contact your router, `1.1.1.1` (Cloudflare), `9.9.9.9` (Quad9) and Apple's speed test servers. They also ask your network's DNS servers to look up `apple.com`. Exported reports leave out IP and hardware addresses, also parts of them, and neighbours' network names. Two access points with the same name become "U6 Pro A" and "U6 Pro B", and one without a name becomes "Access point A".
 
 ## Development
 

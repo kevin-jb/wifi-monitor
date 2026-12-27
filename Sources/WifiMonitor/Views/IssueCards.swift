@@ -173,7 +173,8 @@ private struct ComparisonTable: View {
                 let layout = isWide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 layout {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(room.place.name).font(.strong)
+                        Text(room.place.roomName).font(.strong)
+                        if !room.place.spotName.isEmpty { Text(room.place.spotName).foregroundStyle(.ink2) }
                         HStack(spacing: 5) {
                             Image(systemName: room.verdict.symbol).foregroundStyle(room.verdict.color).accessibilityHidden(true)
                             Text(room.verdict.label)
