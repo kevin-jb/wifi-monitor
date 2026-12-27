@@ -15,6 +15,7 @@ final class HomeFileTests: XCTestCase {
         home.profile = DemoData.home(DemoData.data().rooms)
         home.hidesNames = true
         home.lastPackage = 4
+        home.lastScan = 2
         try store.save(home)
         XCTAssertEqual(try store.loadHome(), home)
     }

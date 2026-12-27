@@ -596,7 +596,7 @@ public struct Diagnosis {
     // MARK: What a check can tell
 
     /// Long enough for a problem that comes and goes to show up.
-    static let conclusiveRecording: TimeInterval = 1800
+    public static let conclusiveRecording: TimeInterval = 1800
 
     /// The current checks that would have seen this problem if it were still there. One that
     /// skipped the test, or was made elsewhere, says nothing about it.

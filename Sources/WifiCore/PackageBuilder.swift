@@ -3,26 +3,29 @@ import Foundation
 /// What a package is made from.
 public struct PackageInput: Sendable {
     public var data: SavedData
-    /// The latest Walk Test and the latest Drop Monitor recording are used.
+    /// Without a scan, the latest Walk Test and the latest Drop Monitor recording are used.
     public var recordings: [Recording]
-    /// Oldest first.
+    /// Oldest first. A scan brings its own.
     public var unifi: [UniFiSnapshot]
     public var directory: APDirectory
     public var home: HomeProfile
     /// Replaces the names of rooms, spots and access points.
     public var hidesNames = false
+    /// Its measurements and recordings are used instead of the latest.
+    public var scan: HomeScan?
     public var number: Int
     public var date: Date
     public var timeZone: TimeZone
 
     public init(data: SavedData, recordings: [Recording], unifi: [UniFiSnapshot], directory: APDirectory, home: HomeProfile,
-                hidesNames: Bool = false, number: Int, date: Date = Date(), timeZone: TimeZone = .current) {
+                hidesNames: Bool = false, scan: HomeScan? = nil, number: Int, date: Date = Date(), timeZone: TimeZone = .current) {
         self.data = data
         self.recordings = recordings
         self.unifi = unifi
         self.directory = directory
         self.home = home
         self.hidesNames = hidesNames
+        self.scan = scan
         self.number = number
         self.date = date
         self.timeZone = timeZone
@@ -80,7 +83,9 @@ public struct PackageBuilder {
         return PackageDraft(package: package, json: try package.json(), ids: builder.ids, replaced: builder.replaced)
     }
 
-    private init(_ input: PackageInput) {
+    private init(_ given: PackageInput) {
+        var input = given
+        if let scan = input.scan { input.unifi = [scan.unifiAtStart, scan.unifiAtEnd].compactMap { $0 } }
         self.input = input
         tests = input.data.tests
         let around = Surroundings(measurements: input.data.measurements, recordings: input.recordings), home = input.home
@@ -121,15 +126,17 @@ public struct PackageBuilder {
         for ap in input.directory.accessPoints.map({ (identity: $0.name, name: names.accessPoint($0)) }).sorted(by: { ($0.name, $0.identity) < ($1.name, $1.identity) }) {
             _ = accessPoint(identity: ap.identity, name: ap.name)
         }
-        let chosen = chosenMeasurements()
+        let current = currentMeasurements(), chosen = chosenMeasurements(current)
         let measurements = chosen.map { measurement($0) }
-        for place in input.data.places where !chosen.contains(where: { $0.place.id == place.id }) { gap("measurement", place: place.id, "not made") }
-        let walk = latest(.walk), watch = latest(.watch)
+        for place in input.data.places where !current.contains(where: { $0.spotID == place.id }) { gap("measurement", place: place.id, reason(.spot(place.id, speedTest: false))) }
+        if let deleted = input.scan?.deletedSpots, deleted > 0 { gap(Diagnosis.count(deleted, "spot", "spots"), "deleted after the scan started") }
+        let walk = recording(.walk), watch = recording(.watch)
         let walked = Known(walk.map { self.walk($0) }), dropped = Known(watch.map { drops($0) })
-        if walk == nil { gap("Walk Test", "not made") }
-        if watch == nil { gap("Drop Monitor recording", "not made") }
+        if walk == nil { gap("Walk Test", reason(.walk)) }
+        if watch == nil { gap("Drop Monitor recording", input.scan == nil ? "not made" : input.scan?.watch == nil ? "not attached to the scan" : "deleted or marked as a test") }
         let unifi = input.unifi.isEmpty ? Known<[ScanPackage.UniFiReading]>.unknown : .known(input.unifi.map { reading($0) })
         if input.unifi.isEmpty { gap("UniFi readings", "UniFi isn't connected") }
+        else if let scan = input.scan, scan.unifiAtStart == nil || scan.unifiAtEnd == nil { gap("UniFi reading at the \(scan.unifiAtStart == nil ? "start" : "end")", "UniFi didn't answer") }
         if let last = input.unifi.last, !last.hasExtendedStats { gap("airtime, power, and cable or mesh", "UniFi didn't offer them") }
 
         let hasChecks = !measurements.isEmpty || walk != nil || watch != nil || !input.unifi.isEmpty
@@ -144,7 +151,9 @@ public struct PackageBuilder {
         ]
         return ScanPackage(
             package: "package-\(input.number)", madeAt: time(input.date), contains: contains.filter(\.1).map(\.0),
-            scan: .init(kind: "separate", startedAt: Known(dates.min().map(time)), finishedAt: Known(dates.max().map(time)), warnings: .unknown),
+            scan: input.scan.map { scan in
+                .init(kind: scan.kind.rawValue, startedAt: .known(time(scan.started)), finishedAt: Known(scan.finished.map(time)), warnings: .known(scan.warnings.map(\.rawValue).sorted()))
+            } ?? .init(kind: "separate", startedAt: Known(dates.min().map(time)), finishedAt: Known(dates.max().map(time)), warnings: .unknown),
             home: home, limits: limits, problems: problems, rooms: rooms, measurements: measurements,
             accessPoints: accessPointList(), unifi: unifi, walk: walked, drops: dropped, findings: findings, history: history, gaps: gaps)
     }
@@ -157,6 +166,8 @@ public struct PackageBuilder {
         for replacement in result.replaced where !replaced.contains(replacement) { replaced.append(replacement) }
         return result.text
     }
+    /// What a test said when it failed, which can name an address.
+    private func message(_ text: String) -> String { typed.short(names.clean(text)).text }
     private func unlessEmpty(_ text: String) -> Known<String> { text.isEmpty ? .unknown : .known(text) }
 
     private static let nothingSaid = (
@@ -221,11 +232,31 @@ public struct PackageBuilder {
 
     // MARK: Measurements
 
-    /// Each spot's latest, and the one in which an open problem was last seen if that's older.
-    private func chosenMeasurements() -> [RoomSummary] {
-        let data = input.data, latest = RoomSummary.latest(rooms: data.rooms, measurements: data.measurements, tests: tests)
-        let best = latest.compactMap { $0.measurement.speed?.downMbps }.max()
-        var chosen = Set(latest.map(\.measurement.id))
+    /// The scan's, or each spot's latest.
+    private func currentMeasurements() -> [RoomMeasurement] {
+        let data = input.data
+        guard let scan = input.scan else { return RoomSummary.latest(rooms: data.rooms, measurements: data.measurements, tests: tests).map(\.measurement) }
+        let ids = Set(scan.steps.compactMap { step -> UUID? in if step.task != .walk, case .done(let id) = step.state { id } else { nil } })
+        return data.measurements.filter { ids.contains($0.id) && !tests.contains($0.id.uuidString) }
+    }
+
+    /// Why a step has no result.
+    private func reason(_ task: HomeScan.Step.Task) -> String {
+        guard let scan = input.scan else { return "not made" }
+        let step = scan.steps.first { if case .spot(let id, _) = task { $0.spotID == id } else { $0.task == .walk } }
+        switch step?.state {
+        case nil: return "not part of this scan"
+        case .pending: return "not done yet"
+        case .skipped: return "skipped"
+        case .failed(let why): return "failed: " + message(why)
+        case .done(let id): return tests.contains(id.uuidString) ? "marked as a test" : "deleted"
+        }
+    }
+
+    /// And the one in which an open problem was last seen, if that's an older one.
+    private func chosenMeasurements(_ current: [RoomMeasurement]) -> [RoomSummary] {
+        let data = input.data, best = current.compactMap { $0.speed?.downMbps }.max()
+        var chosen = Set(current.map(\.id))
         for issue in data.issues where issue.state(tests: tests)?.status == .open {
             if let source = issue.checks.last(where: { $0.finding != nil && !tests.contains($0.source.id) })?.source, source.kind == .measurement, let id = UUID(uuidString: source.id) { chosen.insert(id) }
         }
@@ -240,7 +271,7 @@ public struct PackageBuilder {
         let speed = m.speed.map {
             ScanPackage.Speed(downMbps: Self.tenth($0.downMbps), upMbps: Self.tenth($0.upMbps), responsivenessRpm: Self.tenth($0.responsivenessRPM), idleDelayMs: Self.tenth($0.idleLatencyMs))
         }
-        let notTested = m.problems.map { short(names.clean($0)) }
+        let notTested = m.problems.map(message)
         if m.speed == nil { gap("speed test", place: summary.id, notTested.isEmpty ? "not run" : "not run or not finished, see not_tested") }
         if (m.gatewayPing?.sent ?? 0) == 0 { gap("router ping", place: summary.id, "not run") }
         if (m.internetPing?.sent ?? 0) == 0 { gap("internet ping", place: summary.id, "not run") }
@@ -322,8 +353,12 @@ public struct PackageBuilder {
 
     // MARK: Recordings
 
-    private func latest(_ kind: Recording.Kind) -> Recording? {
-        input.recordings.filter { $0.kind == kind && !$0.points.isEmpty && !tests.contains($0.id.uuidString) }.max { $0.start! < $1.start! }
+    /// The scan's, or the latest.
+    private func recording(_ kind: Recording.Kind) -> Recording? {
+        let usable = input.recordings.filter { $0.kind == kind && !$0.points.isEmpty && !tests.contains($0.id.uuidString) }
+        guard let scan = input.scan else { return usable.max { $0.start! < $1.start! } }
+        let ids = kind == .watch ? [scan.watch] : scan.steps.map { step -> UUID? in if step.task == .walk, case .done(let id) = step.state { id } else { nil } }
+        return usable.first { ids.contains($0.id) }
     }
 
     private mutating func walk(_ recording: Recording) -> ScanPackage.Walk {

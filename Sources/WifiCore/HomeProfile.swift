@@ -81,7 +81,7 @@ public struct HomeProfile: Codable, Equatable, Sendable {
 /// What the app keeps in `home.json`.
 public struct HomeFile: Codable, Equatable, Sendable {
     /// Goes up with every new field, because an older app would drop it when it saves.
-    static let version = 1
+    static let version = 2
 
     enum Unreadable: Error { case newerVersion }
 
@@ -90,10 +90,12 @@ public struct HomeFile: Codable, Equatable, Sendable {
     public var hidesNames = false
     /// The highest number a package ever had, so that none is used twice.
     public var lastPackage = 0
+    /// The same for guided scans.
+    public var lastScan = 0
 
     public init() {}
 
-    private enum CodingKeys: CodingKey { case version, profile, hidesNames, lastPackage }
+    private enum CodingKeys: CodingKey { case version, profile, hidesNames, lastPackage, lastScan }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -101,6 +103,7 @@ public struct HomeFile: Codable, Equatable, Sendable {
         profile = try c.decode(HomeProfile.self, forKey: .profile)
         hidesNames = try c.decodeIfPresent(Bool.self, forKey: .hidesNames) ?? false
         lastPackage = try c.decodeIfPresent(Int.self, forKey: .lastPackage) ?? 0
+        lastScan = try c.decodeIfPresent(Int.self, forKey: .lastScan) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -109,6 +112,7 @@ public struct HomeFile: Codable, Equatable, Sendable {
         try c.encode(profile, forKey: .profile)
         try c.encode(hidesNames, forKey: .hidesNames)
         try c.encode(lastPackage, forKey: .lastPackage)
+        try c.encode(lastScan, forKey: .lastScan)
     }
 }
 
