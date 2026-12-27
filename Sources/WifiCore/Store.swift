@@ -123,26 +123,36 @@ public struct Store: Sendable {
     public func save(_ scan: HomeScan) throws { try write(scan, to: scanFile(scan.id)) }
 
     /// Newest first. Unreadable ones are left on disk and skipped.
-    public func loadScans() -> [HomeScan] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: scansFolder, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(HomeScan.self, from: Data(contentsOf: $0)) }.sorted { $0.started > $1.started }
-    }
+    public func loadScans() -> [HomeScan] { load(scansFolder).sorted { $0.started > $1.started } }
 
     public func delete(scan id: UUID) throws { try FileManager.default.removeItem(at: scanFile(id)) }
+
+    // MARK: Analyses
+
+    private var analysesFolder: URL { folder.appendingPathComponent("analyses") }
+    private func analysisFile(_ id: UUID) -> URL { analysesFolder.appendingPathComponent("\(id.uuidString).json") }
+
+    public func save(_ analysis: Analysis) throws { try write(analysis, to: analysisFile(analysis.id)) }
+
+    /// Newest first. Unreadable ones are left on disk and skipped.
+    public func loadAnalyses() -> [Analysis] { load(analysesFolder).sorted { $0.date > $1.date } }
+
+    public func delete(analysis id: UUID) throws { try FileManager.default.removeItem(at: analysisFile(id)) }
 
     // MARK: Recordings
 
     /// Newest first. Unreadable recordings are left on disk and skipped.
-    public func loadRecordings() -> [Recording] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: recordingsFolder, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }
-            .compactMap { try? JSONDecoder().decode(Recording.self, from: Data(contentsOf: $0)) }
-            .sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
-    }
+    public func loadRecordings() -> [Recording] { load(recordingsFolder).sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) } }
 
     public func save(_ recording: Recording) throws { try write(recording, to: file(recording.id)) }
 
     public func delete(recording id: UUID) throws { try FileManager.default.removeItem(at: file(id)) }
+
+    /// Every file that can be read, in no particular order.
+    private func load<T: Decodable>(_ folder: URL) -> [T] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(T.self, from: Data(contentsOf: $0)) }
+    }
 
     private func write<T: Encodable>(_ value: T, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
