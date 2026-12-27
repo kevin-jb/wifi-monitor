@@ -70,6 +70,7 @@ final class AnalysisModel {
             // One made in the meantime may already be on disk too.
             packages += loaded.filter { package in !packages.contains { $0.number == package.number } }
             analyses += replies.filter { analysis in !analyses.contains { $0.id == analysis.id } }
+            updateConnector()
         }
     }
 
@@ -139,6 +140,7 @@ final class AnalysisModel {
         change { $0.lastPackage = max($0.lastPackage, review.number) }
         packages.insert(package, at: 0)
         self.review?.isKept = true
+        updateConnector()
         return true
     }
 
@@ -149,6 +151,37 @@ final class AnalysisModel {
         }
         packages.removeAll { $0.number == package.number }
         records[package.number] = nil
+        updateConnector()
+    }
+
+    // MARK: Desktop apps
+
+    /// What the helper for desktop AI apps may read and save.
+    var connector: ConnectorSettings {
+        get { file.connector }
+        set {
+            change { $0.connector = newValue }
+            updateConnector()
+        }
+    }
+
+    /// Keeps the helper's folder in step with your settings and packages. If the settings
+    /// can't be read, nothing is shared.
+    private func updateConnector() {
+        guard !app.isDemo else { return }
+        do { try app.store.connector.share(connector.shared(packages), maySave: connector.allowsSaving) } catch {
+            app.errorMessage = "What desktop apps can read couldn't be changed: \(error.localizedDescription)"
+        }
+        takeSavedReplies()
+    }
+
+    /// Takes over what an AI saved.
+    private func takeSavedReplies() {
+        _ = app.store.connector.takeReplies { analysis in
+            try app.store.save(analysis)
+            analyses.removeAll { $0.id == analysis.id }
+            analyses.insert(analysis, at: 0)
+        }
     }
 
     // MARK: Replies

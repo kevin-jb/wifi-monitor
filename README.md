@@ -125,6 +125,8 @@ Everything is kept in `~/Library/Application Support/WiFi Monitor` on your Mac. 
 
 `Sources/WifiCore` holds the analysis and has no Apple-only code, so `swift test` also runs on Linux. On a Mac the tests need the full Xcode, because the Command Line Tools don't include XCTest. `Sources/WifiMonitor` is the Mac app.
 
+`Connector` is the helper that desktop AI apps start to read shared packages. It's a Swift package of its own, because it's the only part that uses a library: the official one for the Model Context Protocol. `swift test --package-path Connector` builds and tests it, which takes a few minutes the first time.
+
 To see which fields a UniFi key can read, connect UniFi in the app, then run this. It prints names and types of fields, never what texts say.
 
 ```bash

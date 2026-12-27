@@ -81,8 +81,7 @@ final class AppModel {
 
     init(demo: Bool) {
         isDemo = demo
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = Store(folder: support.appendingPathComponent("WiFi Monitor"))
+        store = Store(folder: Store.standardFolder)
         if demo {
             saved = DemoData.data()
             canRecordIssues = true

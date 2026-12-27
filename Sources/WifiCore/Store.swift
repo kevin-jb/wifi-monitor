@@ -40,6 +40,13 @@ public struct Store: Sendable {
     let folder: URL
 
     public init(folder: URL) { self.folder = folder }
+
+    public static var standardFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("WiFi Monitor")
+    }
+
+    /// Next to everything else.
+    public var connector: ConnectorFolder { ConnectorFolder(folder.appendingPathComponent("connector")) }
     public var path: String { folder.path }
 
     private var dataFile: URL { folder.appendingPathComponent("data.json") }
