@@ -49,6 +49,13 @@ jobs:
         run: swift test --package-path Connector
       - name: Build the app
         run: ./scripts/build-app.sh
+      - name: Start the helper from inside the app
+        # Like a desktop app does. It has to answer and then quit with it.
+        run: |
+          codesign --verify --strict --deep "build/WiFi Monitor.app"
+          ask='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
+          (echo "$ask"; sleep 5) | "build/WiFi Monitor.app/Contents/Helpers/WifiConnector" "$RUNNER_TEMP/connector" | tee answer
+          grep '"name":"wifi-monitor"' answer
       - name: Check the Apple tools the app depends on
         run: |
           /sbin/ping -n -b lo0 -c 3 -i 0.2 -W 1000 127.0.0.1
@@ -77,6 +84,7 @@ jobs:
           shoot "Review package" -page "AI Analysis" -review YES
           shoot "Guided scan" -page "AI Analysis" -scan YES
           shoot "Reply" -page "AI Analysis" -reply YES
+          shoot "Desktop apps" -page "AI Analysis" -apps YES
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

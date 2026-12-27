@@ -58,6 +58,7 @@ struct SuggestionsView: View {
                 }
             }
         }
+        .onDisappear { analysis.markSeen() }
         .sheet(item: $fixing) { item in
             FixSheet(title: item.title, together: item.together) { note in
                 item.save(note)

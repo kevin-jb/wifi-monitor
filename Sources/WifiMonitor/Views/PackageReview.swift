@@ -18,6 +18,9 @@ struct PackageReview: View {
     var body: some View {
         header
         if copied { Notice(text: "Copied. Paste it into a new chat in Claude, ChatGPT or another AI.", symbol: "checkmark.circle.fill", tint: .good) }
+        if analysis.sharesReview {
+            Notice(text: "Desktop apps can open it. In Claude or ChatGPT, write: “Open package-\(review.number) in WiFi Monitor and tell me what to fix first.”", symbol: "checkmark.circle.fill", tint: .good).textSelection(.enabled)
+        }
         contents
         words
         everything
@@ -35,11 +38,12 @@ struct PackageReview: View {
                 Button { analysis.closeReview() } label: { Label("AI Analysis", systemImage: "chevron.left") }.buttonStyle(.consoleLink).keyboardShortcut(.cancelAction)
                 Text("Package \(review.number)").pageTitle()
                 Text(review.isKept ? "Made on \(review.date.formatted(date: .abbreviated, time: .shortened)). It stays as it is, so that an AI's answer always fits it."
-                     : "This is what an AI would get. Nothing has left this Mac. Once you copy, export or save it, it's kept as package \(review.number) and doesn't change any more.")
+                     : "This is what an AI would get. Nothing has left this Mac. Once you copy, export, save or share it, it's kept as package \(review.number) and doesn't change any more.")
                     .foregroundStyle(.ink2).lineSpacing(4).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520, alignment: .leading)
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
+                if analysis.connector.isOn, !analysis.sharesReview { Button("Share with Desktop Apps") { analysis.shareReview() } }
                 Button("Save JSON…") { export(TextFile(json: review.draft.json)) }.help("Only the data, without the instructions and tables")
                 Button("Export for AI…") { export(TextFile(text: review.text)) }
                 Button("Copy for AI") { copy() }.buttonStyle(.consolePrimary)

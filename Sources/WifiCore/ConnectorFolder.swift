@@ -26,6 +26,12 @@ public struct ConnectorFolder: Sendable {
         public var date: Date
         /// How the AI app calls itself.
         public var app: String
+        public var source: Analysis.Source { ConnectorFolder.source(app) }
+
+        public init(date: Date, app: String) {
+            self.date = date
+            self.app = app
+        }
     }
 
     static let waitingLimit = 20
@@ -68,8 +74,9 @@ public struct ConnectorFolder: Sendable {
     }
 
     /// Hands over each list an AI saved, oldest first, and removes it once `keep` is done with
-    /// it. Returns how many can't be read. Those stay.
-    public func takeReplies(_ keep: (Analysis) throws -> Void) -> Int {
+    /// it. One of the `known` replies is only removed, because you may have marked its fixes
+    /// since. Returns how many can't be read. Those stay.
+    public func takeReplies(known: Set<UUID> = [], _ keep: (Analysis) throws -> Void) -> Int {
         var taken: [(file: URL, analysis: Analysis)] = [], damaged = 0
         for file in waiting {
             guard let data = try? Data(contentsOf: file), let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), let list = try? JSONDecoder().decode(SavedList.self, from: data) else {
@@ -81,11 +88,12 @@ public struct ConnectorFolder: Sendable {
             var analysis = Analysis(text: list.text, source: Self.source(list.from), date: list.date)
             // The same one if it has to be taken over again.
             analysis.id = id
+            analysis.isNew = true
             taken.append((file, analysis))
         }
         for (file, analysis) in taken.sorted(by: { $0.analysis.date < $1.analysis.date }) {
             do {
-                try keep(analysis)
+                if !known.contains(analysis.id) { try keep(analysis) }
                 try FileManager.default.removeItem(at: file)
             } catch {}
         }
@@ -98,7 +106,7 @@ public struct ConnectorFolder: Sendable {
         return Dictionary(known.compactMap { name, reading in Int(name.dropFirst(8)).map { ($0, reading) } }) { first, _ in first }
     }
 
-    private static func source(_ app: String) -> Analysis.Source {
+    fileprivate static func source(_ app: String) -> Analysis.Source {
         let app = app.lowercased()
         if app.contains("claude") || app.contains("anthropic") { return .claude }
         return ["chatgpt", "openai", "codex"].contains(where: app.contains) ? .chatGPT : .other

@@ -26,7 +26,16 @@ final class AnalysisModel {
     /// What AIs answered, newest first.
     private(set) var analyses: [Analysis] = []
     /// One that has the page to itself.
-    var opened: Analysis.ID?
+    var opened: Analysis.ID? {
+        didSet { if let opened, analyses.contains(where: { $0.id == opened && $0.isNew == true }) { change(opened) { $0.isNew = nil } } }
+    }
+
+    /// Whether the page about desktop apps is open.
+    var isSettingUpApps = false
+    /// When desktop apps last read each package.
+    private(set) var lastRead: [Int: ConnectorFolder.Reading] = [:]
+    /// Lists that an AI saved and the app can't read.
+    private(set) var damagedReplies = 0
 
     /// Why the answers can't be saved.
     private(set) var problem: String?
@@ -58,6 +67,8 @@ final class AnalysisModel {
             if let draft = try? PackageBuilder.build(input(number: 1, date: Date(), scan: nil)) {
                 packages = [SavedPackage(number: 1, draft: draft)]
                 analyses = [DemoData.analysis()]
+                file.connector.isOn = true
+                lastRead = [1: .init(date: Date().addingTimeInterval(-300), app: "Claude")]
             }
             return
         }
@@ -71,6 +82,11 @@ final class AnalysisModel {
             packages += loaded.filter { package in !packages.contains { $0.number == package.number } }
             analyses += replies.filter { analysis in !analyses.contains { $0.id == analysis.id } }
             updateConnector()
+            // An AI can save a list at any time.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if connector.isOn { takeSavedReplies() }
+            }
         }
     }
 
@@ -109,6 +125,14 @@ final class AnalysisModel {
 
     func open(_ package: SavedPackage) { show(package.draft, number: package.number, date: package.date() ?? Date(), scan: nil, isKept: true) }
     func closeReview() { review = nil }
+
+    /// Whether desktop apps can open the package you're looking at.
+    var sharesReview: Bool { review.map { $0.isKept && connector.isOn && connector.chosen?.contains($0.number) ?? true } ?? false }
+
+    func shareReview() {
+        guard keep(), let number = review?.number else { return }
+        if connector.chosen != nil { connector.chosen?.insert(number) }
+    }
 
     /// The one before the package you're looking at.
     var previous: SavedPackage? { packages.first { $0.number < review?.number ?? 0 } }
@@ -175,13 +199,22 @@ final class AnalysisModel {
         takeSavedReplies()
     }
 
-    /// Takes over what an AI saved.
+    /// Takes over what an AI saved, and sees what was read.
     private func takeSavedReplies() {
-        _ = app.store.connector.takeReplies { analysis in
+        let folder = app.store.connector
+        let damaged = folder.takeReplies(known: Set(analyses.map(\.id))) { analysis in
             try app.store.save(analysis)
-            analyses.removeAll { $0.id == analysis.id }
             analyses.insert(analysis, at: 0)
         }
+        // Setting them unchanged would redraw the page every time.
+        if damaged != damagedReplies { damagedReplies = damaged }
+        let read = folder.lastRead
+        if read != lastRead { lastRead = read }
+    }
+
+    /// Once you've seen the fixes that an AI saved, they aren't new any more.
+    func markSeen() {
+        for analysis in analyses where analysis.isNew == true && !analysis.fixes.isEmpty { change(analysis.id) { $0.isNew = nil } }
     }
 
     // MARK: Replies

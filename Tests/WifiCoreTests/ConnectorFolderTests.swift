@@ -122,6 +122,7 @@ final class ConnectorFolderTests: XCTestCase {
         XCTAssertEqual(saved.fixes.map(\.advice), pasted.fixes.map(\.advice))
         XCTAssertEqual([saved.summary, "\(saved.source)", "\(saved.date)"], ["S", "\(Analysis.Source.claude)", "\(now)"])
         XCTAssertNil(saved.note)
+        XCTAssertEqual([saved.isNew, pasted.isNew], [true, nil])
         XCTAssertEqual(files.filter { $0.hasPrefix("replies/") }, [], "taken over")
         for (app, source) in [("codex-cli", Analysis.Source.chatGPT), ("ChatGPT", .chatGPT), ("Something", .other)] {
             _ = save(from: app)
@@ -144,6 +145,18 @@ final class ConnectorFolderTests: XCTestCase {
     }
 
     // MARK: Settings
+
+    func testOneThatIsAlreadyThereIsOnlyRemoved() throws {
+        try folder.share([try package(1)], maySave: true)
+        _ = save()
+        struct Quit: Error {}
+        var ids: Set<UUID> = []
+        // As if the app had quit right after saving it.
+        _ = folder.takeReplies { ids.insert($0.id); throw Quit() }
+        XCTAssertEqual(ids.count, 1)
+        XCTAssertEqual(folder.takeReplies(known: ids) { _ in XCTFail("You may have marked its fixes since.") }, 0)
+        XCTAssertEqual(files.filter { $0.hasPrefix("replies/") }, [])
+    }
 
     func testWhatTheSettingsShare() throws {
         let packages = try [3, 2, 1].map(package)
