@@ -158,4 +158,66 @@ final class PlacesTests: XCTestCase {
             XCTAssertEqual(saved(issues), fresh(rooms), name)
         }
     }
+
+    // MARK: Changing rooms
+
+    private func recorded() -> SavedData {
+        var saved = data
+        saved.issues.record(diagnosis(saved.rooms))
+        return saved
+    }
+
+    func testAddingASpot() throws {
+        var saved = recorded()
+        let office = saved.rooms[2]
+        XCTAssertFalse(saved.addSpot(" ", to: office.id, first: "Desk"), "a spot needs a name")
+        XCTAssertFalse(saved.addSpot("desk ", to: office.id, first: "Desk"), "and one of its own")
+        XCTAssertFalse(saved.addSpot("Shelf", to: office.id, first: ""), "the first one too, now that there are two")
+        XCTAssertFalse(saved.addSpot("Shelf", to: UUID(), first: "Desk"))
+        XCTAssertEqual(saved.rooms, data.rooms)
+
+        XCTAssertTrue(saved.addSpot(" Shelf ", to: office.id, first: "Desk"))
+        XCTAssertEqual(saved.rooms[2].places.map(\.name), ["Office (Desk)", "Office (Shelf)"])
+        XCTAssertEqual(saved.rooms[2].places.map(\.spotName), ["Desk", "Shelf"])
+        XCTAssertTrue(self.saved(saved.issues).values.contains { $0.hasPrefix("Office (Desk): your Mac is on the wrong access point") })
+        // The first one keeps its name from now on.
+        XCTAssertTrue(saved.addSpot("Window", to: office.id))
+        XCTAssertEqual(saved.rooms[2].spots.map(\.name), ["Desk", "Shelf", "Window"])
+    }
+
+    func testRenaming() {
+        var saved = recorded()
+        let office = saved.rooms[2]
+        XCTAssertTrue(saved.renameRoom(office.id, to: " Study "))
+        XCTAssertFalse(saved.renameRoom(office.id, to: "\n"))
+        XCTAssertEqual(saved.rooms[2].name, "Study")
+        XCTAssertTrue(saved.addSpot("Shelf", to: office.id, first: "Desk"))
+        XCTAssertFalse(saved.renameSpot(office.id, to: "shelf"))
+        XCTAssertTrue(saved.renameSpot(office.id, to: "desk"), "only its own name may differ in case")
+        XCTAssertEqual(self.saved(saved.issues), fresh(saved.rooms))
+    }
+
+    func testDeletingASpotKeepsTheRest() {
+        let door = addSpot("Balcony door", to: kitchen, first: "Table", weaker: 14)
+        var saved = recorded()
+        let table = saved.rooms[kitchen].id, before = saved.measurements.count
+        saved.deleteSpot(door)
+        XCTAssertEqual(saved.places.map(\.name), ["Living room", "Kitchen", "Office", "Bedroom", "Garage"])
+        XCTAssertEqual(saved.measurements.count, before - 2)
+        XCTAssertFalse(saved.issues.contains { $0.spotIDs == [door] })
+        XCTAssertEqual(self.saved(saved.issues), fresh(saved.rooms))
+        // The last one goes only with its room.
+        saved.deleteSpot(table)
+        XCTAssertEqual(saved.rooms[kitchen].spots.map(\.id), [table])
+        saved.deleteRoom(table)
+        XCTAssertFalse(saved.rooms.contains { $0.id == table })
+        XCTAssertFalse(saved.measurements.contains { $0.spotID == table })
+    }
+
+    func testARoomIsAsGoodAsItsLowestSpot() {
+        let door = addSpot("Balcony door", to: kitchen, first: "Table", weaker: 14)
+        let all = RoomSummary.latest(rooms: data.rooms, measurements: data.measurements)
+        XCTAssertEqual(RoomSummary.lowest(of: data.rooms[kitchen], in: all)?.id, door)
+        XCTAssertNil(RoomSummary.lowest(of: Room(name: "New"), in: all))
+    }
 }

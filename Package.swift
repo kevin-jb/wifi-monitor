@@ -16,7 +16,7 @@ targets.append(.executableTarget(name: "WifiMonitor", dependencies: ["WifiCore"]
 
 let package = Package(
     name: "WifiMonitor",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("27.0")],
     products: products,
     targets: targets
 )

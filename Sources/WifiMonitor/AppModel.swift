@@ -213,22 +213,26 @@ final class AppModel {
     }
 
     func rename(_ room: Room, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let index = saved.rooms.firstIndex(where: { $0.id == room.id }) else { return }
-        let old = saved.rooms
-        saved.rooms[index].name = name
-        saved.issues.follow(from: old, to: saved.rooms)
+        if saved.renameRoom(room.id, to: name) { save() }
+    }
+
+    func addSpot(_ name: String, to room: Room, first: String) {
+        if saved.addSpot(name, to: room.id, first: first) { save() }
+    }
+
+    func rename(_ place: Place, to name: String) {
+        if saved.renameSpot(place.id, to: name) { save() } else { errorMessage = "Each spot in a room needs a name of its own." }
+    }
+
+    func delete(_ place: Place) {
+        if measuring?.place.id == place.id { cancelMeasuring() }
+        saved.deleteSpot(place.id)
         save()
     }
 
     func delete(_ room: Room) {
         if measuring?.place.roomID == room.id { cancelMeasuring() }
-        let spots = Set(room.spots.map(\.id))
-        saved.rooms.removeAll { $0.id == room.id }
-        saved.measurements.removeAll { spots.contains($0.spotID) }
-        // Those about other rooms too stay.
-        let left = Set(saved.places.map(\.id))
-        saved.issues.removeAll { !$0.spotIDs.isEmpty && $0.spotIDs.isDisjoint(with: left) }
+        saved.deleteRoom(room.id)
         save()
     }
 
